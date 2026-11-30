@@ -117,10 +117,10 @@ still develop it here:
 
 | # | Case | Meaning | Handling |
 |---|------|---------|----------|
-| 1 | **Archived** | Kept only for its history; never developed or pushed to again. | `my-git flatten go <path> --zip` — archive its `.git` (or a `.git.real` sidecar, `+.status`) into a single `.zip` the parent tracks as content (`st` shows it `[zipped]`); `unflatten --zip` restores it, `-k`/`--keep` archives alongside instead of replacing. The `gz`/`gu` shell aliases (`etc/zshrc.mine`) do the same thing interactively without my-git. |
-| 2 | **Private** | Developed here, but never published outside this machine (no real origin). | `my-git flatten go <path> --merge` merges it into the parent as plain content and **deletes** its `.git`. No separate history is kept — a repo that's never published shouldn't have had its own identity to begin with. |
+| 1 | **Archived** | Kept only for its history; never developed or pushed to again. | `my-git flatten <path> --zip go` — archive its `.git` (or a `.git.real` sidecar, `+.status`) into a single `.zip` the parent tracks as content (`st` shows it `[zipped]`); `unflatten --zip` restores it, `-k`/`--keep` archives alongside instead of replacing. The `gz`/`gu` shell aliases (`etc/zshrc.mine`) do the same thing interactively without my-git. |
+| 2 | **Private** | Developed here, but never published outside this machine (no real origin). | `my-git flatten <path> --merge go` merges it into the parent as plain content and **deletes** its `.git`. No separate history is kept — a repo that's never published shouldn't have had its own identity to begin with. |
 | 3a | **Published, seldom changed here** | Pushed to its own origin; you rarely edit it locally. | Toggle `flatten --sidecar` (relocate its `.git` into a self-contained `.git.real` alongside the parent-tracked files) ↔ `unflatten --sidecar` (back to a live `.git` to resume developing/pushing). The parent captures its files either way, so a fresh clone needs no `submodule update`. **Caveat:** while sidecared, its git dir is `.git.real`, which **no IDE/editor recognizes** — fine when you're not actively editing it. |
-| 3b | **Published, actively developed here** | Pushed to its origin AND edited here often, so you need live IDE git integration. | `my-git shadow go <path>` (a content-mirror) — keep the **live `.git`** (so the IDE works) *and* have the parent track its files too. It bootstraps once (momentarily sets `.git` aside, `git add -f` its files into the parent, restores the live `.git`) and writes a `.git.shadow.status` marker so `st` tags the dir `[shadowed]`. That first add is the only tricky part (git would otherwise make a gitlink); once a blob is tracked under the dir the live-`.git` boundary is transparent, so ordinary `git add` / `mc` carry new files + mods + deletions straight through. The marker records branch, commit and remote only — it travels with the container to every machine, so it holds nothing one machine would write differently (the repo that tracks it *is* the mirror; when it was shadowed is `git log -- <path>`). A small managed `pre-commit` hook `shadow` installs in the parent re-records the commit at **commit** time (only for repos a commit actually touches; never clobbers a foreign hook), so two machines on the same child commit write identical bytes and their container merges never conflict on it. The same hook enforces **child first, container second**: it refuses a container commit that carries a change the shadowed repo has not committed itself — otherwise that change would live in the container's history and never reach the project's own (or its GitHub). `unshadow` reverses it (parent stops tracking, marker removed, hook retired; `.git` stays live). Sidecaring is **unacceptable** here — `.git.real` breaks IDE git. |
+| 3b | **Published, actively developed here** | Pushed to its origin AND edited here often, so you need live IDE git integration. | `my-git shadow <path> go` (a content-mirror) — keep the **live `.git`** (so the IDE works) *and* have the parent track its files too. It bootstraps once (momentarily sets `.git` aside, `git add -f` its files into the parent, restores the live `.git`) and writes a `.git.shadow.status` marker so `st` tags the dir `[shadowed]`. That first add is the only tricky part (git would otherwise make a gitlink); once a blob is tracked under the dir the live-`.git` boundary is transparent, so ordinary `git add` / `mc` carry new files + mods + deletions straight through. The marker records branch, commit and remote only — it travels with the container to every machine, so it holds nothing one machine would write differently (the repo that tracks it *is* the mirror; when it was shadowed is `git log -- <path>`). A small managed `pre-commit` hook `shadow` installs in the parent re-records the commit at **commit** time (only for repos a commit actually touches; never clobbers a foreign hook), so two machines on the same child commit write identical bytes and their container merges never conflict on it. The same hook enforces **child first, container second**: it refuses a container commit that carries a change the shadowed repo has not committed itself — otherwise that change would live in the container's history and never reach the project's own (or its GitHub). `unshadow` reverses it (parent stops tracking, marker removed, hook retired; `.git` stays live). Sidecaring is **unacceptable** here — `.git.real` breaks IDE git. |
 
 Concrete examples on this machine:
 
@@ -149,9 +149,9 @@ does the verb itself or stops it:
 **my-git's own** — `add` and `commit`. `git add` does not apply
 `.git.force-add-patterns`, so a `.local` file the container carries would be
 stranded on this machine, and `git add .` swallows a new nested repo as a
-gitlink. `my-git add go <paths>` stages with both rules applied (analyze
+gitlink. `my-git add <paths> go` stages with both rules applied (analyze
 first, like every verb that writes); plain `git commit` then commits exactly
-that index. `my-git commit go -m "..."` is `mc` with your message.
+that index. `my-git commit -m "..." go` is `mc` with your message.
 
 **Refused outright** — `submodule`, which bypasses `sm`.
 
@@ -201,7 +201,7 @@ foreign tree:
 my-git st                # this repo + its registered submodules
 my-git st --discover     # ...and every nested repo found on disk
 my-git pull -R go        # reconciles declared nesting only
-my-git pull -R go --discover   # ...and the found repos too
+my-git pull -R --discover go   # ...and the found repos too
 ```
 
 In your `GIT_REPOS` trees nothing changes: discovery is already on.
@@ -209,7 +209,7 @@ In your `GIT_REPOS` trees nothing changes: discovery is already on.
 `audit` and `repair` are searches by nature (a sidecar is never declared),
 so they take `--discover` and refuse `-R`. `shadow`, `unshadow` and
 `flatten` act on every nested repo below the toplevel already — a PATH is
-how you narrow them (`shadow go <path>`) — so they refuse `-R` too. `sm` searches too — a bare `sm`
+how you narrow them (`shadow <path> go`) — so they refuse `-R` too. `sm` searches too — a bare `sm`
 outside `GIT_REPOS` asks for `--discover` first, while `sm <path>` always
 works, because naming a path is not a search. `add` refuses both: it writes
 one index.
@@ -311,16 +311,18 @@ set), then `/etc/my-git.conf`, then `~/.my-git.conf` -- each as a paste-ready
 
 ## Quick start
 
+`go` is always the final word (nothing follows it; passing arguments after `go` prints a hint with the intended order):
+
 ```sh
 my-git st                      # recursive OVERVIEW of current tree (CWD-aware)
 my-git st /LINKS/global        # recursive overview of a specific super-repo tree
 my-git mc                      # analyze: one line per repo, shows what 'mc go' WOULD do
 my-git mc go                   # apply: commit+push THIS repo
 my-git mc -R go                # ...and every live repo below it (deepest first)
-my-git mc go --sm              # ...only the submodule tree
+my-git mc --sm go              # ...only the submodule tree
 my-git push                    # analyze: what is ahead in this repo, and where it would go
 my-git push -R go              # publish this repo and every repo below it
-my-git push go --sh            # publish the shadowed projects
+my-git push --sh go            # publish the shadowed projects
 my-git pull                    # analyze: fetch + report whether this repo is behind (no merge)
 my-git pull -R go              # fetch + merge this repo and every repo below (ff when it can)
 my-git fetch -R                # refs-only update across the tree (never merges)
@@ -328,16 +330,16 @@ my-git sm                      # analyze nested unregistered repos (THIS level)
 my-git sm go                   # register them (THIS level only)
 my-git sm -R go                # register everything, walking the whole tree top-down
 my-git sm --clean-stale        # ONLY remove stale registrations, anywhere in the tree
-my-git sync go -R              # one-shot: sm → pull → mc across the tree
+my-git sync -R go              # one-shot: sm → pull → mc across the tree
 my-git remote --check          # audit remotes across the tree (⚠ on suspicious URLs)
 my-git flatten                 # analyze: nested repos this would merge as content (THIS repo)
-my-git flatten go --merge       # apply one of the 3 modes (--merge/--sidecar/--zip)
-my-git flatten go -i              # per-item: choose skip/sidecar/merge/delete for each nested repo
-my-git flatten go subkid --sidecar  # sidecar just ONE nested repo (path-scoped)
-my-git flatten go --sidecar         # bulk: sidecar EVERY nested repo, incl. registered submodules
-my-git unflatten                # analyze: every .git.real sidecar found (bulk discovery)
-my-git unflatten go subkid --sidecar  # restore just ONE sidecar back to a live .git, exactly
-my-git unflatten go embkid --merge    # reconstruct a merged (git-deleted) path from this repo's own history
+my-git flatten --merge go      # apply one of the 3 modes (--merge/--sidecar/--zip)
+my-git flatten -i go           # per-item: choose skip/sidecar/merge/delete for each nested repo
+my-git flatten subkid --sidecar go  # sidecar just ONE nested repo (path-scoped)
+my-git flatten --sidecar go         # bulk: sidecar EVERY nested repo, incl. registered submodules
+my-git unflatten               # analyze: every .git.real sidecar found (bulk discovery)
+my-git unflatten subkid --sidecar go  # restore just ONE sidecar back to a live .git, exactly
+my-git unflatten embkid --merge go    # reconstruct a merged (git-deleted) path from this repo's own history
 ```
 
 ## Subcommands
@@ -347,7 +349,7 @@ my-git unflatten go embkid --merge    # reconstruct a merged (git-deleted) path 
 | `status`        | `st`, `s`      | always    | Compact tree summary; `-V` = per-node porcelain listing; end-of-run total counts  |
 | `masscommits`   | `mc`, `c`      | opt-in `-R` | Analyze (default) / `go` = add+commit+push. THIS repo; `-R` = the tree, deepest first; `--sm`/`--sh` narrow (and imply `-R`). Takes no path |
 | `add`           |                | this repo   | Stage PATHS with the force-add patterns and the new-nested-repo gate applied; analyze by default, `go` to stage. Never commits: follow with plain `git commit` |
-| `commit`        |                | opt-in `-R` | `mc` with YOUR message: same rules, same two phases, but the words are yours. `mc go` generates a message; `commit go -m "..."` does not |
+| `commit`        |                | opt-in `-R` | `mc` with YOUR message: same rules, same two phases, but the words are yours. `mc go` generates a message; `commit -m "..." go` does not |
 | `branch`        | `br`           | tree-wide   | Read-only: which branch every repo is on — what plain `git branch` cannot answer. Writes are refused |
 | `pull`          | `pl`, `fetch`  | opt-in `-R` | Fetch origin + reconcile what is behind or diverged (`PULL_STRATEGY`); `fetch` = `pull --fetch-only`. THIS repo; `-R` = the tree, parents first; `--sm`/`--sh` narrow (and imply `-R`) |
 | `push`          | `ps`           | opt-in `-R` | Analyze (default) / `go` = publish what is ahead. Never invents an upstream, never pushes a diverged branch, skips local-only. THIS repo; `-R` = the tree |
@@ -356,7 +358,7 @@ my-git unflatten go embkid --merge    # reconstruct a merged (git-deleted) path 
 | `unsm`          | `unsub`        | whole-tree | Reverse of `sm`: de-register a submodule back to a `raw-nested-git` — drops `.gitmodules`+gitlink, **de-absorbs** its gitdir (`.git/modules/<name>` → `<path>/.git`); the repo stays live, history intact |
 | `ignore` / `unignore` | —        | whole-tree (`unignore`); PATH (`ignore`) | Toggle the **generic** `.git/my-git.ignore` marker — honoured by every subcommand (`st` won't descend, `sm` won't register, `mc` won't commit, `flatten` won't touch) |
 | `sync`          | `syn`          | opt-in `-R` | Composite: `sm` → `pull` → `mc`, each phase scoped like the verb itself — this repo, or with `-R` the whole tree in one command |
-| `remote`        | `rem`          | tree-wide   | List / audit git remotes; `--check` flags suspicious urls (file://, http, ./…); `go <PATH> <URL>` gives a local-only repo its private remote |
+| `remote`        | `rem`          | tree-wide   | List / audit git remotes; `--check` flags suspicious urls (file://, http, ./…); `<PATH> <URL> go` gives a local-only repo its private remote |
 | `flatten`       | `fl`           | single-repo (or `-i`/PATH-scoped) | Nested repo → parent content; **3 equal modes** for its git dir, all history-preserving: `--merge` (history moves into the parent, `refs/my-git/merged/<path>/`), `--sidecar` (`.git.real`), `--zip` (`.git.zip`/`.git.real.zip`); `--rm-git` is the one destructive option and demands typing `I am sure`; `-i`/PATH for per-item or forced-mode control |
 | `unflatten`     | `unfl`         | single-repo (or PATH-scoped) | Reverse of `flatten`: rebuild a live `.git` — `--sidecar`/`--zip`/`--merge` all exact (merge restores the preserved history, branches and tags); falls back to best-effort `git subtree split` only for snapshots written before preservation existed; auto-detects the mode per path |
 | `shadow`        | `sh`           | single-repo (or `-i`/PATH-scoped) | Content-mirror: keep the nested **live `.git`** AND make the parent track its files too (move-aside bootstrap); analyze / `go` / `-i` |
@@ -480,11 +482,11 @@ there are any, and the same set `push` would retire (one predicate serves
 both; a container with no remote is left out, since push never retires there):
 
 ```
-  >> kept branches no longer needed (refs/my-git/shadowed/): 2  ·  to clear: my-git push go /LINKS/src
+  >> kept branches no longer needed (refs/my-git/shadowed/): 2  ·  to clear: my-git push /LINKS/src go
 ```
 
 ```sh
-my-git remote go py/thing my-gits:/LINKS/gits/thing.git
+my-git remote py/thing my-gits:/LINKS/gits/thing.git go
 #  SUCCESS: … 'main' pushed and tracking; 1 kept branch(es) retired in /LINKS/src [left 0]
 ```
 
@@ -510,8 +512,8 @@ local-only project is one command instead of a root step on the far host
 followed by an adoption here:
 
 ```sh
-my-git remote go /LINKS/src/py/thing my-gits:/LINKS/gits/thing.git
-my-git remote go --mode 500 /LINKS/global/etc/ssh/keys root@ada:/LINKS/gits/keys.git
+my-git remote /LINKS/src/py/thing my-gits:/LINKS/gits/thing.git go
+my-git remote --mode 500 /LINKS/global/etc/ssh/keys root@ada:/LINKS/gits/keys.git go
 ```
 
 A plain `git init --bare` over ssh, so the new remote starts **empty** — a
@@ -538,7 +540,7 @@ those refs — the same commits with the same shas, not a rebuilt lineage. A
 fresh clone fetches `refs/heads/*` only, so `rehydrate go` configures the
 refspec pair and fetches the kept branches first; `rehydrate` (analyze) writes
 nothing and asks the remote instead. Where nothing was kept (a container from
-before this existed), it still names the old route, `unflatten go --merge`.
+before this existed), it still names the old route, `unflatten --merge go`.
 
 **`push` carries them even when the branch is up to date.** Preserved history
 lives outside `refs/heads/*`, so a container with nothing to push can still
@@ -557,7 +559,7 @@ history as dead weight. In this tree, `src` accounted for **93 MB of global's
 
 ```sh
 my-git purge src                        # analyze: commits rewritten, MB reclaimed
-my-git purge go src --from /syst/global # apply, behind the "I am sure" gate
+my-git purge src --from /syst/global go # apply, behind the "I am sure" gate
 ```
 
 It resolves the target repo by searching enclosing repos' **history**, not their
@@ -717,7 +719,7 @@ says so and the hook decides. A links file at a repository's root is a
 tool's own repository (sh/my-git's): its commits run no gate, the container
 that tracks the folder does.
 
-### Interactive mode for `mc go`
+### Interactive mode for `mc -i go`
 
 `-i` on `mc go` makes the **user-bucket phase** pause at each repo,
 showing what's about to change and prompting `[Y]es / [S]kip / [A]bort`.
@@ -748,7 +750,7 @@ repo alone** across all of my-git — it's **not** an `sm`-only thing:
 Manage it with the top-level verbs — no hand-editing `.git/`:
 
 ```sh
-my-git ignore   <path>       # analyze; add 'go' to write the marker
+my-git ignore   <path>       # analyze; add 'go' at the end to write the marker
 my-git unignore              # whole-tree: remove markers everywhere (analyze/go)
 my-git sm --list-ignored     # audit which repos carry it
 ```
@@ -886,7 +888,7 @@ Every situation `sm go` can encounter, and what it does in default vs
 this table. The table reflects **current** behavior, not aspirational
 design.
 
-| Situation                                                                    | `sm go` (default)                                 | `sm go -i`                                           |
+| Situation                                                                    | `sm go` (default)                                 | `sm -i go`                                           |
 |------------------------------------------------------------------------------|---------------------------------------------------|--------------------------------------------------------|
 | already registered (path + url match)                                        | no-op                                             | no-op                                                |
 | nested inside an existing repo boundary (registered **or not**)              | silent skip (counted in summary)                  | silent skip (counted in summary)                     |
@@ -979,11 +981,11 @@ the subdir you're standing in.
 ```sh
 my-git flatten                       # analyze: print the plan, change nothing
 my-git flatten go                    # apply
-my-git flatten go -i                 # per-item: choose what happens to each nested repo
-my-git flatten go --sidecar          # bulk: force sidecar mode on EVERY nested repo in scope
-my-git flatten go --merge            # bulk: force merge mode on EVERY nested repo in scope
-my-git flatten go --zip              # bulk: archive EVERY existing sidecar to a .zip
-my-git flatten go <path> --sidecar   # scope to just ONE repo/sidecar (also --merge / --zip)
+my-git flatten -i go                 # per-item: choose what happens to each nested repo
+my-git flatten --sidecar go          # bulk: force sidecar mode on EVERY nested repo in scope
+my-git flatten --merge go            # bulk: force merge mode on EVERY nested repo in scope
+my-git flatten --zip go              # bulk: archive EVERY existing sidecar to a .zip
+my-git flatten <path> --sidecar go   # scope to just ONE repo/sidecar (also --merge / --zip)
 ```
 
 `flatten` has **three equal modes**. They share one first step — the
@@ -1036,21 +1038,21 @@ recording the transfer in `.git.merged`, before anything is deleted.
 `--sidecar` / `--merge` / `--zip` force ONE mode across every item flatten
 would otherwise decide per-item:
 
-- `go --sidecar|--merge|--zip` — **bulk**-apply that one mode, no prompting.
+- `--sidecar|--merge|--zip go` — **bulk**-apply that one mode, no prompting.
   `--sidecar`/`--merge` cover every nested LIVE repo (including registered
   submodules, which bare `go` alone leaves untouched); `--zip` archives
   every existing SIDECAR under the toplevel (a live nested repo is zipped
   only when named explicitly by path).
-- `go -i --sidecar|--merge|--zip` — instead of bulk, ask **[Y]es / [s]kip /
+- `-i --sidecar|--merge|--zip go` — instead of bulk, ask **[Y]es / [s]kip /
   [a]bort per repo, one by one** (works with every mode, including `--zip`).
-- `<path> --sidecar|--merge|--zip` — restricts to just that one
+- `<path> --sidecar|--merge|--zip go` — restricts to just that one
   repo/sidecar (embedded, registered submodule, orphan gitlink, or an
   existing sidecar for `--zip`) instead of the whole tree.
 
 `--local-only` (alias `--house`) is a **generic filter over everything
 flatten does** — counts, the by-mode overview, the plan, and every mode's
 apply: keep only repos with **no remote** (the ones `st` marks with the
-house icon ⌂). The typical use is `my-git flatten go --zip --local-only` to
+house icon ⌂). The typical use is `my-git flatten --zip --local-only go` to
 archive only the unpublished sidecars, but it applies to
 `--sidecar`/`--merge` and bare `flatten` just the same.
 
@@ -1074,13 +1076,13 @@ git log`/`pull`/`push` keep working normally, forever, no renaming.
 `--rm-git` instead deletes each nested `.git` permanently (types `yes`
 to confirm).
 
-Under `flatten go -i`, per embedded repo you can instead choose
+Under `flatten -i go`, per embedded repo you can instead choose
 **`sidecar`** (self-contained `GIT_SIDECAR_DIRNAME`, no live `.git` left
 — see table below) or `delete`/`skip`. Set `AUTO_SIDECAR_EMBEDDED=1` to
 sidecar every embedded repo automatically, no prompt.
 
 **Registered submodules** are left untouched by bare `go`. Under
-`flatten go -i`, per submodule:
+`flatten -i go`, per submodule:
 
 | Choice | What happens |
 |---|---|
@@ -1195,10 +1197,10 @@ The reverse of `flatten`. Same **three equal modes**, same shapes
 ```sh
 my-git unflatten                      # analyze: every sidecar / merged / zipped path found (bulk)
 my-git unflatten go                   # apply: restore every discovered one
-my-git unflatten go -i                # confirm [Y]es/[S]kip/[A]bort per item
-my-git unflatten go <path> --sidecar  # restore just ONE sidecar
-my-git unflatten go <path> --merge    # reconstruct just ONE merged (git-deleted) path
-my-git unflatten go <path> --zip      # un-archive just ONE zipped path (or bare: auto-detected)
+my-git unflatten -i go                # confirm [Y]es/[S]kip/[A]bort per item
+my-git unflatten <path> --sidecar go  # restore just ONE sidecar
+my-git unflatten <path> --merge go    # reconstruct just ONE merged (git-deleted) path
+my-git unflatten <path> --zip go      # un-archive just ONE zipped path (or bare: auto-detected)
 ```
 
 - **`--sidecar`** — EXACT, lossless. `<path>/GIT_SIDECAR_DIRNAME` moves
@@ -1441,7 +1443,7 @@ my-git mc go
 cd /LINKS/global && my-git mc -R
 
 # Apply bottom-up across the whole tree:
-cd /LINKS/global && my-git mc go -R
+cd /LINKS/global && my-git mc -R go
 
 # Register everything (THIS repo only) + show what it did verbosely:
 my-git -V sm go
@@ -1462,28 +1464,28 @@ my-git flatten
 # flatten always disposes of each nested .git.
 
 # Choose sidecar / merge / zip per nested repo, one at a time:
-my-git flatten go -i
+my-git flatten -i go
 
 # Sidecar every nested repo in bulk, submodules included, no prompting:
-my-git flatten go --sidecar
+my-git flatten --sidecar go
 
 # Sidecar just one nested repo:
-my-git flatten go py/my-plex --sidecar
+my-git flatten py/my-plex --sidecar go
 
 # See every .git.real sidecar currently in the tree (no writes):
 my-git unflatten
 
 # Bring one sidecar back to a live, IDE-usable .git, exactly:
-my-git unflatten go py/my-plex --sidecar
+my-git unflatten py/my-plex --sidecar go
 
 # Reconstruct a merged (git-deleted) path's history from this repo's own commits:
-my-git unflatten go some/old/kid --merge
+my-git unflatten some/old/kid --merge go
 
 # De-register a submodule back to a raw-nested-git (keeps it LIVE, history intact):
-my-git unsm go src/py/my-nimbie/,archive/nimbiestatemachine
+my-git unsm src/py/my-nimbie/,archive/nimbiestatemachine go
 
 # Leave a nested repo alone — st won't descend, sm won't register, mc/flatten skip it:
-my-git ignore go some/vendored/repo
+my-git ignore some/vendored/repo go
 
 # Un-ignore every marked repo in the tree:
 my-git unignore go
