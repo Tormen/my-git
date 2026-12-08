@@ -1597,6 +1597,11 @@ container root**:
 one file at a time. Never `git add -f -- <directory>`, which would override
 every `.gitignore` in the tree and sweep in the junk sitting beside them.
 
+A matched **folder** (`eval.local/`) travels as its owner keeps it: what a
+`.gitignore` inside that folder ignores, and whatever sits in a folder
+tagged `CACHEDIR.TAG`, stays out. A tool's cache inside it (ruff writes
+`.ruff_cache/` with both marks) is regenerable like any other.
+
 The file lives at the container root **only**. A copy inside a child would
 be tracked by that child and pushed, publishing the very list that says what
 stays unpublished.
