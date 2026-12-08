@@ -26995,8 +26995,8 @@ test_shadow_excludes_retire_from_the_container_itself() {
 }
 
 test_shadow_go_refreshes_an_already_shadowed_repo() {
-  # Re-shadowing is the documented fix for a stale marker -- 'st' prints
-  # "to do it now: my-git shadow go <path>". It used to FAIL there: shadow
+  # Re-shadowing is the documented fix for a stale marker:
+  # 'my-git shadow <path> go'. It used to FAIL there: shadow
   # writes '/<path>/' into the container's .git/info/exclude to hide the
   # nested repo, and that exclusion then blocked shadow's own 'git add'.
   # The run reported "nothing shadowed (1 failed)" after updating the
