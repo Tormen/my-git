@@ -719,6 +719,19 @@ says so and the hook decides. A links file at a repository's root is a
 tool's own repository (sh/my-git's): its commits run no gate, the container
 that tracks the folder does.
 
+### A remote that moved on between `mc`'s commit and its push
+
+Other machines push `/LINKS/src` every few minutes, so its remote often moves
+between `mc`'s commit and its push. On that rejection `mc` fetches, joins the
+upstream into its branch built apart -- `git merge-tree` + `git commit-tree`,
+then a fast-forward, as `pull` and my-rollout do, never `git pull` -- and
+pushes again, up to 5 times. git's own "use git pull" hint is not shown.
+
+```
+ >>> /LINKS/src: DONE :)) (mass-committed, pushed after 1 merge(s) (3 commit(s) came in meanwhile))
+ERROR: /LINKS/src: push refused: origin/master moved on and CONFLICTS with it in 1 path(s), nothing touched -- commit kept here; way out: my-git pp go
+```
+
 ### Interactive mode for `mc -i go`
 
 `-i` on `mc go` makes the **user-bucket phase** pause at each repo,
