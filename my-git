@@ -9,14 +9,14 @@
 # See:  my-git --help   (or: my-git --help <subcommand>)
 
 US=${0##*/}
-SCRIPT_VERSION=2.0
+SCRIPT_VERSION=2.1
 # The commit this file was released from, written by the release ('my-rollout
 # release', in the release commit) or by 'my-git stamp-version' (just before it
 # amends the release commit) -- either way it lags the commit holding it by
 # one, which is unavoidable and is not a bug to "fix". Empty means the copy you
 # are running was never stamped. It is a literal on purpose: a deployed copy
 # needs neither git nor a repository to answer '--version'.
-SCRIPT_COMMIT="4cbf1a1"
+SCRIPT_COMMIT="fc0dc47"
 
 # _sv_blank_stamp  (a copy of this file on stdin)
 #   Blank the stamped line, so two copies can be compared for "has anything
