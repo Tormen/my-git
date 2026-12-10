@@ -779,7 +779,9 @@ config_search_paths() {
 config_offer_paths() {
   if [ -n "$CONFIG_OFFER_DIR" ] && [ -n "$CONFIG_SEARCH_DIR" ]; then printf '%s\n' "$CONFIG_OFFER_DIR/my-git.conf"; fi
   for _cop in /etc/my-git.conf "$HOME/.my-git.conf"; do
-    config_search_paths | grep -qxF -e "$_cop" && printf '%s\n' "$_cop"
+    # grep reads the whole list (no -q): stopping at a match closes the pipe on
+    # config_search_paths' later printf, a 'Broken pipe' where SIGPIPE is ignored.
+    config_search_paths | grep -xF -e "$_cop" >/dev/null && printf '%s\n' "$_cop"
   done
   return 0
 }
@@ -19828,6 +19830,9 @@ test_config_offer_names_only_searched_paths() {
   # the site's search directory is searched; the search directory itself is
   # never offered. "offer-only": an offer directory with no search directory
   # -- a file written there would be read from nowhere, so it is not offered.
+  # SIGPIPE ignored, as the gate runs it: a grep -q on these lists stops at
+  # its match and the next printf prints 'Broken pipe' -- stderr stays empty.
+  trap '' PIPE
   SITE_CONF="$PWD/site.conf"
   printf '%s\n' "CONFIG_SEARCH_DIR=\"$PWD/farm\"" "CONFIG_OFFER_DIR=\"$PWD/global\"" > "$SITE_CONF"
   _ts_bad=""
@@ -19839,15 +19844,17 @@ test_config_offer_names_only_searched_paths() {
       [ -n "$_ts_p" ] || continue
       case "$_ts_p" in
         "$PWD/farm/"*) _ts_bad="$_ts_bad $_ts_p(the farm)" ;;
-        "$PWD/global/my-git.conf") config_search_paths | grep -qxF -e "$PWD/farm/my-git.conf" || _ts_bad="$_ts_bad $_ts_p" ;;
-        *) config_search_paths | grep -qxF -e "$_ts_p" || _ts_bad="$_ts_bad $_ts_p" ;;
+        "$PWD/global/my-git.conf") config_search_paths | grep -xF -e "$PWD/farm/my-git.conf" >/dev/null || _ts_bad="$_ts_bad $_ts_p" ;;
+        *) config_search_paths | grep -xF -e "$_ts_p" >/dev/null || _ts_bad="$_ts_bad $_ts_p" ;;
       esac
     done <<_TS_EOF
 $(config_offer_paths)
 _TS_EOF
-    [ "$_ts_with" != site ] || config_offer_paths | grep -qxF -e "$PWD/global/my-git.conf" || _ts_bad="$_ts_bad (site offer missing)"
-  done
+    [ "$_ts_with" != site ] || config_offer_paths | grep -xF -e "$PWD/global/my-git.conf" >/dev/null || _ts_bad="$_ts_bad (site offer missing)"
+    no_config_offer >/dev/null
+  done 2> "$PWD/offer.err"
   [ -z "$_ts_bad" ] || { _rt_fail "offered but not searched:$_ts_bad"; return 1; }
+  [ ! -s "$PWD/offer.err" ] || { _rt_fail "stderr: $(tr '\n' '|' < "$PWD/offer.err")"; return 1; }
   return 0
 }
 
