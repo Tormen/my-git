@@ -478,3 +478,5 @@ cmd_stamp_version	test_stamp_version_never_amends_someone_elses_commit	runs my-g
 cmd_stamp_version	test_stamp_version_refuses_to_widen_someone_elses_commit	runs my-git stamp-version
 cmd_stamp_version	test_version_ignores_a_foreign_repos_history	runs my-git stamp-version
 cmd_stamp_version	test_version_answers_live_in_every_clone_of_its_own_repo	runs my-git stamp-version
+cmd_run_tests	test_selftest_removes_fixtures_with_rm_not_trash	sandboxes trash on PATH during --run-tests
+_rm_user	test_selftest_removes_fixtures_with_rm_not_trash	keeps trash for real repos and refuses on failure
