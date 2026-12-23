@@ -480,3 +480,5 @@ cmd_stamp_version	test_version_ignores_a_foreign_repos_history	runs my-git stamp
 cmd_stamp_version	test_version_answers_live_in_every_clone_of_its_own_repo	runs my-git stamp-version
 cmd_run_tests	test_selftest_removes_fixtures_with_rm_not_trash	sandboxes trash on PATH during --run-tests
 _rm_user	test_selftest_removes_fixtures_with_rm_not_trash	keeps trash for real repos and refuses on failure
+cmd_shadow	test_shadow_hook_blanks_commit_when_child_git_is_absent	runs my-git sh
+_shadow_hook_block	test_shadow_hook_blanks_commit_when_child_git_is_absent	blanks commit in a container clone without child .git

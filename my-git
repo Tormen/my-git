@@ -10380,10 +10380,12 @@ _SHADOW_HOOK_END='# <<< my-git shadow (managed block) <<<'
 _shadow_hook_block() {
   printf '%s\n' "$_SHADOW_HOOK_BEGIN"
   cat <<'HOOK'
-# Managed by 'my-git shadow'. For each shadowed repo (a dir with a live .git
-# and a .git.shadow.status marker) that THIS commit stages content into,
-# record the commit the mirror was taken from and re-stage the marker so it
-# rides in this commit. Every field it writes is the same on every machine:
+# Managed by 'my-git shadow'. For each shadowed repo (a tracked
+# .git.shadow.status marker) that THIS commit stages mirrored content into,
+# record the commit the mirror was taken from (or blank 'commit:' when the
+# child is dirty or its .git is absent, as in a clone of the container) and
+# re-stage the marker so it rides in this commit. Every field it writes is the
+# same on every machine:
 # the marker travels with the container, so a time or a path would make two
 # machines rewrite it back and forth and their merges conflict.
 # my-git's OWN shadow commit just wrote these markers, so rewriting them
@@ -10422,7 +10424,14 @@ _mgs_mirrored_paths() {
             | awk -v p="$_mgs_rel/" 'index($0,p)==1 { print substr($0, length(p)+1) }' \
             | grep -v '^\.git\.shadow\.status$')
   [ -n "$_mgs_mp" ] || return 0
-  _mgs_mi=$(printf '%s\n' "$_mgs_mp" | _mgs_kgit check-ignore --stdin 2>/dev/null)
+  if [ -e "$_mgs_kid/.git" ]; then
+    _mgs_mi=$(printf '%s\n' "$_mgs_mp" | _mgs_kgit check-ignore --stdin 2>/dev/null)
+  else
+    # No child .git here (e.g. a clone of the container): ask git with
+    # --no-index so the child's .gitignore (and container's) still excludes
+    # force-added '*.local*' files even though the container tracks them.
+    _mgs_mi=$(printf '%s\n' "$_mgs_mp" | _mgs_kgit check-ignore --no-index --stdin 2>/dev/null)
+  fi
   if [ -z "$_mgs_mi" ]; then
     printf '%s\n' "$_mgs_mp"
     return 0
@@ -10480,7 +10489,6 @@ _MGS_MARKERS_EOF
     # above: that file is the container's record, never this repo's, and
     # staging it here commits it into this repo's history -- and publishes it.
     [ "$_mgs_kid" = "$_mgs_top" ] && continue
-    [ -e "$_mgs_kid/.git" ] || continue
     # Only a marker THIS repo tracks is this repo's to maintain: it is the
     # mirror. A repo that merely encloses a shadowed one (my-nimbie, whose
     # kid is mirrored into /LINKS/src) finds that marker on disk too, and
@@ -10496,89 +10504,100 @@ _MGS_MARKERS_EOF
     # completely so another tool's commit never rewrites, blanks, dirties
     # or sweeps unrelated markers.
     [ "$_mgs_pathspec" = 1 ] && [ -z "$_mgs_chg" ] && continue
-    # Refresh the fields 'rehydrate' RESTORES FROM.
-    # The marker is written once at shadow time, so a remote that changes
-    # afterwards (upstream renamed, url switched to ssh) leaves the marker
-    # naming somewhere that no longer exists -- and a fresh machine then
-    # restores that project from the wrong place, or not at all. Caught for
-    # real: ,github/url-in-title had been renamed upstream and the marker
-    # still said hostname-in-title, working only on GitHub's redirect.
-    #
-    # This hook is the right place: it already rewrites and re-stages the
-    # marker during a commit, which is when dirtying a tracked file is
-    # expected.
-    #
-    # 'commit' is stamped here too, and that is what makes a restore
-    # deterministic. Left point-in-time it went stale the moment anything
-    # changed, so rehydrate could not use it and had to GUESS instead --
-    # hashing the worktree and hunting a matching tree through 'log --all',
-    # a search that ignore rules can defeat outright. This commit is exactly
-    # the moment the mirror is taken, so it is the one moment the answer is
-    # known for certain.
-    #
-    # Known only when the child is CLEAN, though: a dirty child's files are
-    # not any commit, and recording HEAD would be a confident lie. Then the
-    # field is BLANKED -- a blank says "nothing known", which every reader
-    # already handles, while a wrong sha sends a restore somewhere real and
-    # wrong.
-    _mgs_br=$(_mgs_kgit symbolic-ref --short -q HEAD 2>/dev/null)
-    _mgs_url=$(_mgs_kgit config --get remote.origin.url 2>/dev/null)
-    _mgs_ci=""
-    if [ -z "$(_mgs_kgit status --porcelain 2>/dev/null)" ]; then
-      _mgs_ci=$(_mgs_kgit rev-parse HEAD 2>/dev/null)
-    fi
-    # A shadowed repo with NO REMOTE has its history in its own .git and
-    # nowhere else: the container carries its FILES, not its commits. On
-    # another machine 'rehydrate' then has nothing to clone, and rebuilding
-    # from the container's commits gives a DIFFERENT lineage -- two
-    # histories that can never meet. So the container keeps the branch
-    # itself, beside the merged history it already preserves.
-    #
-    # UNFORCED (no '+'), so a ref that would move backwards is refused by
-    # git rather than overwritten; the refusal is reported and the commit
-    # goes through -- a container commit is not the place to lose one.
-    # Attempted on every commit, not only when the mirror was re-taken: an
-    # up-to-date ref costs one local fetch, and a MISSING one (an older
-    # repo, a fresh clone) is what needs filling in.
-    #
-    # A kept branch that has gone DEAD -- its repo gained a remote, or the
-    # path is no longer mirrored -- is NOT pruned here. A commit cannot
-    # reach the remote, and the fetch refspec recreates whatever the remote
-    # still holds, so a local-only delete returns on the next fetch and the
-    # prune churns for ever. 'push' owns that, deleting both sides at once.
-    if [ -z "$_mgs_url" ] && [ -n "$_mgs_br" ] && [ -n "$_mgs_ci" ]; then
-      _mgs_rel=${_mgs_kid#"$_mgs_top"/}
-      _mgs_pref="refs/my-git/shadowed/$_mgs_rel/heads/$_mgs_br"
-      if ! git -C "$_mgs_top" fetch -q "$_mgs_kid" \
-             "refs/heads/$_mgs_br:$_mgs_pref" 2>/dev/null; then
-        printf 'my-git: %s: could not preserve %s in this repo -- it has no remote, so its history stays on this machine (a ref that would move backwards is never forced)\n' \
-          "$_mgs_rel" "$_mgs_br" >&2
+    if [ -e "$_mgs_kid/.git" ]; then
+      # Refresh the fields 'rehydrate' RESTORES FROM.
+      # The marker is written once at shadow time, so a remote that changes
+      # afterwards (upstream renamed, url switched to ssh) leaves the marker
+      # naming somewhere that no longer exists -- and a fresh machine then
+      # restores that project from the wrong place, or not at all. Caught for
+      # real: ,github/url-in-title had been renamed upstream and the marker
+      # still said hostname-in-title, working only on GitHub's redirect.
+      #
+      # This hook is the right place: it already rewrites and re-stages the
+      # marker during a commit, which is when dirtying a tracked file is
+      # expected.
+      #
+      # 'commit' is stamped here too, and that is what makes a restore
+      # deterministic. Left point-in-time it went stale the moment anything
+      # changed, so rehydrate could not use it and had to GUESS instead --
+      # hashing the worktree and hunting a matching tree through 'log --all',
+      # a search that ignore rules can defeat outright. This commit is exactly
+      # the moment the mirror is taken, so it is the one moment the answer is
+      # known for certain.
+      #
+      # Known only when the child is CLEAN, though: a dirty child's files are
+      # not any commit, and recording HEAD would be a confident lie. Then the
+      # field is BLANKED -- a blank says "nothing known", which every reader
+      # already handles, while a wrong sha sends a restore somewhere real and
+      # wrong.
+      _mgs_br=$(_mgs_kgit symbolic-ref --short -q HEAD 2>/dev/null)
+      _mgs_url=$(_mgs_kgit config --get remote.origin.url 2>/dev/null)
+      _mgs_ci=""
+      if [ -z "$(_mgs_kgit status --porcelain 2>/dev/null)" ]; then
+        _mgs_ci=$(_mgs_kgit rev-parse HEAD 2>/dev/null)
       fi
-    fi
-    # Staged content is the right gate for 'commit' -- it records which
-    # commit this mirror was last taken from. It is the wrong gate for
-    # branch/url, which is what the previous version used it for: a remote
-    # added after
-    # shadowing, in a project whose files then never change, stayed stale
-    # FOREVER. Seen for real: py/my-boox gained a GitHub remote, three
-    # container commits went by, and the marker still recorded none at all --
-    # so rehydrate on another machine would have refused to restore it.
-    # So: rewrite when content changed OR when a restore-field has drifted.
-    _mgs_rb=$(sed -n 's/^branch: //p' "$_mgs_f" 2>/dev/null | head -n 1)
-    _mgs_ru=$(sed -n 's/^remote\.origin\.url: //p' "$_mgs_f" 2>/dev/null | head -n 1)
-    _mgs_drift=0
-    [ -n "$_mgs_br" ]  && [ "$_mgs_br"  != "$_mgs_rb" ] && _mgs_drift=1
-    # The remote is compared as the REPOSITORY it names, never as a spelling.
-    # A repo's .git/config does not travel, so one machine cloned over ssh
-    # and another over https each record their own spelling of the SAME
-    # repo -- and would rewrite it back and forth on every commit, in every
-    # commit, forever. A spelling-only difference is neither drift nor
-    # written. Same reduction as my-git's _norm_remote_url.
-    if [ -n "$_mgs_url" ] && [ "$(_mgs_norm "$_mgs_url")" = "$(_mgs_norm "$_mgs_ru")" ]; then
+      # A shadowed repo with NO REMOTE has its history in its own .git and
+      # nowhere else: the container carries its FILES, not its commits. On
+      # another machine 'rehydrate' then has nothing to clone, and rebuilding
+      # from the container's commits gives a DIFFERENT lineage -- two
+      # histories that can never meet. So the container keeps the branch
+      # itself, beside the merged history it already preserves.
+      #
+      # UNFORCED (no '+'), so a ref that would move backwards is refused by
+      # git rather than overwritten; the refusal is reported and the commit
+      # goes through -- a container commit is not the place to lose one.
+      # Attempted on every commit, not only when the mirror was re-taken: an
+      # up-to-date ref costs one local fetch, and a MISSING one (an older
+      # repo, a fresh clone) is what needs filling in.
+      #
+      # A kept branch that has gone DEAD -- its repo gained a remote, or the
+      # path is no longer mirrored -- is NOT pruned here. A commit cannot
+      # reach the remote, and the fetch refspec recreates whatever the remote
+      # still holds, so a local-only delete returns on the next fetch and the
+      # prune churns for ever. 'push' owns that, deleting both sides at once.
+      if [ -z "$_mgs_url" ] && [ -n "$_mgs_br" ] && [ -n "$_mgs_ci" ]; then
+        _mgs_pref="refs/my-git/shadowed/$_mgs_rel/heads/$_mgs_br"
+        if ! git -C "$_mgs_top" fetch -q "$_mgs_kid" \
+               "refs/heads/$_mgs_br:$_mgs_pref" 2>/dev/null; then
+          printf 'my-git: %s: could not preserve %s in this repo -- it has no remote, so its history stays on this machine (a ref that would move backwards is never forced)\n' \
+            "$_mgs_rel" "$_mgs_br" >&2
+        fi
+      fi
+      # Staged content is the right gate for 'commit' -- it records which
+      # commit this mirror was last taken from. It is the wrong gate for
+      # branch/url, which is what the previous version used it for: a remote
+      # added after
+      # shadowing, in a project whose files then never change, stayed stale
+      # FOREVER. Seen for real: py/my-boox gained a GitHub remote, three
+      # container commits went by, and the marker still recorded none at all --
+      # so rehydrate on another machine would have refused to restore it.
+      # So: rewrite when content changed OR when a restore-field has drifted.
+      _mgs_rb=$(sed -n 's/^branch: //p' "$_mgs_f" 2>/dev/null | head -n 1)
+      _mgs_ru=$(sed -n 's/^remote\.origin\.url: //p' "$_mgs_f" 2>/dev/null | head -n 1)
+      _mgs_drift=0
+      [ -n "$_mgs_br" ]  && [ "$_mgs_br"  != "$_mgs_rb" ] && _mgs_drift=1
+      # The remote is compared as the REPOSITORY it names, never as a spelling.
+      # A repo's .git/config does not travel, so one machine cloned over ssh
+      # and another over https each record their own spelling of the SAME
+      # repo -- and would rewrite it back and forth on every commit, in every
+      # commit, forever. A spelling-only difference is neither drift nor
+      # written. Same reduction as my-git's _norm_remote_url.
+      if [ -n "$_mgs_url" ] && [ "$(_mgs_norm "$_mgs_url")" = "$(_mgs_norm "$_mgs_ru")" ]; then
+        _mgs_url=""
+      fi
+      [ -n "$_mgs_url" ] && _mgs_drift=1
+      [ -n "$_mgs_chg" ] || [ "$_mgs_drift" = 1 ] || continue
+    else
+      # No child .git here (e.g. a clone of the container that was not
+      # rehydrated): nothing to refresh when no mirrored file changed, and
+      # when mirrored content DID change, blank 'commit:' rather than leave
+      # an older sha standing beside newer files (py/my-term, 2026-12-23).
+      # Keep branch and remote.origin.url untouched.
+      [ -n "$_mgs_chg" ] || continue
+      _mgs_br=""
       _mgs_url=""
+      _mgs_ci=""
     fi
-    [ -n "$_mgs_url" ] && _mgs_drift=1
-    [ -n "$_mgs_chg" ] || [ "$_mgs_drift" = 1 ] || continue
     # Only restamp the commit when this mirror was actually re-taken. When
     # nothing was re-taken the recorded commit still describes the files on
     # disk and must be left alone.
@@ -19244,6 +19263,7 @@ _rt_list() {
   test_go_is_final_word_refuses_trailing_args_with_hint
   test_run_tests_titles_runs_exactly_the_tests_it_names
   test_selftest_removes_fixtures_with_rm_not_trash
+  test_shadow_hook_blanks_commit_when_child_git_is_absent
   test_run_list_registers_every_defined_test"
   for _rl_fn in $_rl_all; do
     case "$_rl_fn" in
@@ -28293,6 +28313,92 @@ test_shadow_hook_skips_unrelated_drifted_repo_on_pathspec_commit() {
     || { _rt_fail "whole-tree commit failed"; return 1; }
   _rt_contains "whole-tree commit refreshes drifted branch" \
     "proj/.git.shadow.status" "branch: topic" || return 1
+  return 0
+}
+
+test_shadow_hook_blanks_commit_when_child_git_is_absent() {
+  # Committing a shadowed project's files from a clone of the container (where
+  # the child .git does not exist, e.g. a task clone using core.hooksPath
+  # pointing at /LINKS/src/.git/hooks) must NEVER leave the old commit sha
+  # standing beside newer files (py/my-term, 2026-12-23): blank 'commit:'
+  # (keeping branch and remote.origin.url intact), while still ignoring
+  # child-ignored '*.local*' files.
+  _rt_repo_file up_c a.md
+  _rt_repo container
+  _rt_conf_path="$PWD/conf.ini"; _rt_conf "$_rt_conf_path"
+  ( cd container || exit 1
+    git clone -q ../up_c proj >/dev/null 2>&1 )
+  ( cd container || exit 1
+    printf '*.local\n*.local.*\n' > .git.force-add-patterns
+    printf '*.local\n*.local.*\n' > proj/.gitignore
+    ( cd proj || exit 1
+      git add .gitignore
+      git -c user.name=T -c user.email=t@t commit -qm ignore ) >/dev/null 2>&1
+    printf '# TODO\n' > proj/TODO.local.md )
+  _rt_old=$(git -C container/proj rev-parse HEAD)
+  ( cd container && _rt_my_git shadow proj go ) >"$_rt_out" 2>"$_rt_err" \
+    || { _rt_fail "shadow proj go failed: $(cat "$_rt_err")"; return 1; }
+  ( cd container || exit 1
+    git add -A >/dev/null 2>&1
+    git commit -q -m "carry proj" >/dev/null 2>&1 || true )
+  _rt_contains "container records initial commit" \
+    "container/proj/.git.shadow.status" "commit: $_rt_old" || return 1
+  _rt_old_url=$(sed -n 's/^remote\.origin\.url: //p' container/proj/.git.shadow.status | head -n 1)
+
+  # Clone container (no proj/.git in the clone) and share its hooks.
+  git clone -q container clone >/dev/null 2>&1
+  git -C clone config core.hooksPath "$PWD/container/.git/hooks"
+  _rt_absent "clone has no child .git" clone/proj/.git || return 1
+
+  # 1) Child-ignored '.local' file committed in clone (pathspec & whole-index)
+  #    must keep the existing commit: sha untouched.
+  printf '%s\n' '- item 1' >> clone/proj/TODO.local.md
+  git -C clone add -f -- proj/TODO.local.md >/dev/null 2>&1
+  git -C clone commit -q -m "local pathspec in clone" -- proj/TODO.local.md >/dev/null 2>&1 \
+    || { _rt_fail "local pathspec commit in clone failed"; return 1; }
+  _rt_contains "local pathspec commit in clone keeps commit:" \
+    "clone/proj/.git.shadow.status" "commit: $_rt_old" || return 1
+
+  printf '%s\n' '- item 2' >> clone/proj/TODO.local.md
+  git -C clone add -f -- proj/TODO.local.md >/dev/null 2>&1
+  git -C clone commit -q -m "local whole-index in clone" >/dev/null 2>&1 \
+    || { _rt_fail "local whole-index commit in clone failed"; return 1; }
+  _rt_contains "local whole-index commit in clone keeps commit:" \
+    "clone/proj/.git.shadow.status" "commit: $_rt_old" || return 1
+
+  # 2) Mirrored file changed in clone (whole-index commit): commit: is blanked,
+  #    branch and remote stay intact, working tree ends clean.
+  printf 'edited in clone\n' >> clone/proj/a.md
+  git -C clone add -- proj/a.md >/dev/null 2>&1
+  git -C clone commit -q -m "mirrored edit in clone" >/dev/null 2>&1 \
+    || { _rt_fail "mirrored whole-index commit in clone failed"; return 1; }
+  if ! grep -qE '^commit: *$' clone/proj/.git.shadow.status 2>/dev/null; then
+    _rt_fail "clone commit left old commit: standing: $(grep '^commit:' clone/proj/.git.shadow.status | head -n 1)"
+    return 1
+  fi
+  _rt_contains "branch preserved" "clone/proj/.git.shadow.status" "branch: main" || return 1
+  _rt_contains "remote preserved" "clone/proj/.git.shadow.status" "remote.origin.url: $_rt_old_url" || return 1
+  _rt_st=$(git -C clone status --porcelain 2>/dev/null)
+  [ -z "$_rt_st" ] || { _rt_fail "clone left dirty after whole-index commit: $_rt_st"; return 1; }
+
+  # 3) Same for a pathspec commit in a second clone.
+  git clone -q container clone2 >/dev/null 2>&1
+  git -C clone2 config core.hooksPath "$PWD/container/.git/hooks"
+  printf 'pathspec edit in clone2\n' >> clone2/proj/a.md
+  git -C clone2 add -- proj/a.md >/dev/null 2>&1
+  git -C clone2 commit -q -m "mirrored pathspec edit in clone2" -- proj/a.md >/dev/null 2>&1 \
+    || { _rt_fail "mirrored pathspec commit in clone2 failed"; return 1; }
+  _rt_head_ci=$(git -C clone2 show HEAD:proj/.git.shadow.status 2>/dev/null | grep '^commit:' | head -n 1)
+  case "$_rt_head_ci" in
+    'commit:'|'commit: ') ;;
+    *) _rt_fail "pathspec commit in clone2 committed stale commit: '$_rt_head_ci'"; return 1 ;;
+  esac
+  if ! grep -qE '^commit: *$' clone2/proj/.git.shadow.status 2>/dev/null; then
+    _rt_fail "pathspec commit in clone2 left stale commit: on disk: $(grep '^commit:' clone2/proj/.git.shadow.status | head -n 1)"
+    return 1
+  fi
+  _rt_st2=$(git -C clone2 status --porcelain 2>/dev/null)
+  [ -z "$_rt_st2" ] || { _rt_fail "clone2 left dirty after pathspec commit: $_rt_st2"; return 1; }
   return 0
 }
 
