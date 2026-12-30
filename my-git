@@ -273,33 +273,88 @@ log_repo_context() {
   return 0
 }
 
+# _load_my_term -- source py/my-term's shared terminal prompt library once,
+# on demand (before any interactive prompt). Non-interactive commands never
+# load it, so a standalone copy without my-term.sh still runs st/mc/flatten.
+_MG_TERM_LOADED=0
+_load_my_term() {
+  [ "$_MG_TERM_LOADED" = 1 ] && return 0
+  _lmt_dir=$(_self_dir)
+  _lmt_sh=""
+  for _lmt_cand in \
+    "$_lmt_dir/my-term.sh" \
+    "$_lmt_dir/../lib/$US/my-term.sh" \
+    "$_lmt_dir/../lib/my-term.sh" \
+    "/LINKS/lib/my-term.sh"
+  do
+    if [ -r "$_lmt_cand" ]; then
+      _lmt_sh=$_lmt_cand
+      break
+    fi
+  done
+  if [ -z "$_lmt_sh" ]; then
+    log_error "my-term.sh not found beside $_lmt_dir or in ../lib/$US -- clone https://github.com/Tormen/my-term beside this folder, or put my-term.sh in one of those paths"
+    return 2
+  fi
+  if [ "${MY_TERM_PY+x}" != x ]; then
+    for _lmt_cand in \
+      "$_lmt_dir/my_term.py" \
+      "$_lmt_dir/../lib/$US/my_term.py" \
+      "$_lmt_dir/../lib/my_term.py"
+    do
+      if [ -r "$_lmt_cand" ]; then
+        MY_TERM_PY=$_lmt_cand
+        break
+      fi
+    done
+  fi
+  # shellcheck disable=SC1090
+  . "$_lmt_sh" || return $?
+  _MG_TERM_LOADED=1
+  return 0
+}
+
+# _mg_term_key <keys> [<question>] -- ask one key through my-term.sh (always
+# offers w to write a note and re-ask, and b to write words and send back).
+# Sets _MG_ANS; exits 130 on Ctrl-C; returns term_key's rc otherwise.
+_mg_term_key() {
+  _MG_ANS=""
+  _load_my_term || return $?
+  _MG_ANS=$(term_key "$@")
+  _mtk_rc=$?
+  [ "$_mtk_rc" -eq 130 ] && exit 130
+  return "$_mtk_rc"
+}
+
+# _mg_term_line <prompt> [<value>] -- read one edited line through my-term.sh.
+# Sets _MG_ANS; exits 130 on Ctrl-C; returns term_line's rc otherwise.
+_mg_term_line() {
+  _MG_ANS=""
+  _load_my_term || return $?
+  _MG_ANS=$(term_line "$@")
+  _mtl_rc=$?
+  [ "$_mtl_rc" -eq 130 ] && exit 130
+  return "$_mtl_rc"
+}
+
 # _prompt_ysa <question> — the ONE per-item interactive gate used everywhere
 # a repo-by-repo confirmation is needed (flatten's forced modes, unflatten,
-# --zip). FULLY annotated, re-asks on invalid input. Returns:
+# --zip, shadow, unshadow, ignore, unsm). Goes through my-term.sh's term_key,
+# which also offers [w]rite (saves a note and asks again) and [b]ack (saves
+# words sending it back and aborts). Returns:
 #   0 = yes  (Enter / y)      — do this one
 #   1 = skip (s)              — leave this one, ask about the next
-#   2 = abort (a / EOF)       — stop entirely, do nothing more
+#   2 = abort (a / b / EOF)   — stop entirely, do nothing more
 #   3 = go   (g)              — do this one AND all remaining, stop asking
-# The 's'/'a'/'g' letters match flatten's default (-i, no forced mode) choice
-# prompt, so every interactive prompt in my-git offers the same vocabulary.
 _prompt_ysa() {
-  # $1 = question body, e.g. '[1 of 6] "path" [zip] restore .git ?'. Rendered
-  # in the SAME bold-cyan ' >>> ' style as log_major's overview lines, then
-  # the colored choices.
-  while :; do
-    printf ' %s>>> %s%s   %s[Y]es%s / %s[s]kip%s / %s[a]bort%s / %s[g]o%s (this + all rest): ' \
-      "$C_BOLD$C_CYAN" "$1" "$C_RESET" \
-      "$C_GREEN" "$C_RESET" "$C_YELLOW" "$C_RESET" "$C_RED" "$C_RESET" "$C_BOLD$C_GREEN" "$C_RESET" >/dev/tty
-    IFS= read -r _pysa </dev/tty || return 2
-    _pysa=$(printf '%s' "$_pysa" | tr -d '[:space:]')
-    case "$_pysa" in
-      ''|y|Y) return 0 ;;
-      s|S)    return 1 ;;
-      a|A)    return 2 ;;
-      g|G)    return 3 ;;
-      *) printf '     %s? please answer  Y=yes  s=skip  a=abort  g=go(all rest)%s\n' "$C_YELLOW" "$C_RESET" >/dev/tty ;;
-    esac
-  done
+  _mg_term_key "y|s|a=abort|g=all rest|return=yes" " >>> $1" || return 2
+  case "$_MG_ANS" in
+    y|return) return 0 ;;
+    s)        return 1 ;;
+    a|b)      return 2 ;;
+    g)        return 3 ;;
+    *)        return 2 ;;
+  esac
 }
 
 # ─── Command trace (run_echoed / show) — mirrors my-appleRAID ───────────────────
@@ -4801,25 +4856,23 @@ _mc_classify_sm() {
 #   abort. Prompts go to the tty, so the choice alone reaches the caller.
 _mc_ask_new_nested() {
   _man_r=$1; _man_p=$2
-  while :; do
-    printf ' %s>>> %s: "%s" is a NEW nested repo — nothing records what it is to this repo%s\n' \
-      "$C_BOLD$C_CYAN" "$_man_r" "$_man_p" "$C_RESET" >/dev/tty
-    printf '     %s[s]hadow%s     mirror its files here; its own .git stays live\n' "$C_GREEN" "$C_RESET" >/dev/tty
-    printf '     %ssub[m]odule%s  register it with a URL (asks for one if it has no origin)\n' "$C_GREEN" "$C_RESET" >/dev/tty
-    printf '     %s[i]gnore%s     mark it, so my-git leaves it alone for good\n' "$C_GREEN" "$C_RESET" >/dev/tty
-    printf '     %s[L]eave%s      untracked, decide later    %s[a]bort%s  stop mc entirely\n' \
-      "$C_YELLOW" "$C_RESET" "$C_RED" "$C_RESET" >/dev/tty
-    _man_a=$(_sm_ask "     choice? [s/m/i/L/a]: ")
-    case "$_man_a" in
-      s|S)    printf 'shadow\n'; return 0 ;;
-      m|M)    printf 'sm\n';     return 0 ;;
-      i|I)    printf 'ignore\n'; return 0 ;;
-      ''|l|L) printf 'leave\n';  return 0 ;;
-      a|A)    printf 'abort\n';  return 0 ;;
-      *) printf '     %s? please answer  s=shadow  m=submodule  i=ignore  L=leave  a=abort%s\n' \
-           "$C_YELLOW" "$C_RESET" >/dev/tty ;;
-    esac
-  done
+  printf ' %s>>> %s: "%s" is a NEW nested repo — nothing records what it is to this repo%s\n' \
+    "$C_BOLD$C_CYAN" "$_man_r" "$_man_p" "$C_RESET" >&2
+  printf '     %s[S]hadow%s     mirror its files here; its own .git stays live\n' "$C_GREEN" "$C_RESET" >&2
+  printf '     %ssub[m]odule%s  register it with a URL (asks for one if it has no origin)\n' "$C_GREEN" "$C_RESET" >&2
+  printf '     %s[i]gnore%s     mark it, so my-git leaves it alone for good\n' "$C_GREEN" "$C_RESET" >&2
+  printf '     %s[L]eave%s      untracked, decide later    %s[a]bort%s  stop mc entirely\n' \
+    "$C_YELLOW" "$C_RESET" "$C_RED" "$C_RESET" >&2
+  _sm_ask_key "S=shadow|m=submodule|i=ignore|L=leave|a=abort|return=leave" \
+    " >>> $_man_r: \"$_man_p\" is a NEW nested repo — choose:"
+  case "$_MG_ANS" in
+    S)        printf 'shadow\n' ;;
+    m)        printf 'sm\n' ;;
+    i)        printf 'ignore\n' ;;
+    L|return) printf 'leave\n' ;;
+    *)        printf 'abort\n' ;;
+  esac
+  return 0
 }
 
 # _mc_handle_new_nested <repo> <newline-separated paths>
@@ -4853,10 +4906,10 @@ _mc_handle_new_nested() {
         # '-i' means "confirm everything with me" everywhere else in my-git,
         # so it keeps meaning that here. [S]kip leaves this one untracked,
         # i.e. falls back to 'warn' for it.
-        _mhn_a=$(_sm_ask "    $_mhn_r: '$_mhn_p' is a NEW nested repo — $_mhn_pol it? [Y]es / [S]kip / [A]bort [Y/s/a]: ")
-        case "$_mhn_a" in
-          a|A)     _mhn_do=abort ;;
-          s|S|n|N) _mhn_do=leave ;;
+        _sm_ask_key "y|s|a=abort|return=yes" "    $_mhn_r: '$_mhn_p' is a NEW nested repo — $_mhn_pol it?"
+        case "$_MG_ANS" in
+          a|b) _mhn_do=abort ;;
+          s)   _mhn_do=leave ;;
         esac
       fi
     fi
@@ -5329,10 +5382,10 @@ _MC_NEST_EOF
       [ "$VRB" = 1 ] && [ -n "$_div" ] && printf '%s\n' "$_div" | sed 's/^/    > /'
       if [ "$INTERACTIVE" = 1 ]; then
         printf '%s\n' "$_div" | sed -e 's/^/        /'
-        _ans=$(_sm_ask "    $_r: push $_ahead commit(s)? [Y]es / [S]kip / [A]bort [Y/s/a]: ")
-        case "$_ans" in
-          a|A) log_major "$_r: [ABORT requested]"; return 77 ;;
-          s|S|n|N) log_major "$_r: skipped (push)"; MC_N_SKIPPED=$((MC_N_SKIPPED + 1)); return 0 ;;
+        _sm_ask_key "y|s|a=abort|return=yes" "    $_r: push $_ahead commit(s)?"
+        case "$_MG_ANS" in
+          a|b) log_major "$_r: [ABORT requested]"; return 77 ;;
+          s)   log_major "$_r: skipped (push)"; MC_N_SKIPPED=$((MC_N_SKIPPED + 1)); return 0 ;;
         esac
       fi
       _mc_push "$_r" || { MC_N_ERROR=$((MC_N_ERROR + 1)); return 1; }
@@ -5407,10 +5460,10 @@ _MC_EOF
     printf '%s\n' "$_porc" | sed -e 's/^/        /'
     _subject=$(sed -n '1p' "$_msgfile" 2>/dev/null)
     printf '    proposed commit subject: %s\n' "$_subject"
-    _ans=$(_sm_ask "    $_r: $_action? [Y]es / [S]kip / [A]bort [Y/s/a]: ")
-    case "$_ans" in
-      a|A) rm -f "$_msgfile"; log_major "$_r: [ABORT requested]"; return 77 ;;
-      s|S|n|N) rm -f "$_msgfile"; log_major "$_r: skipped"; MC_N_SKIPPED=$((MC_N_SKIPPED + 1)); return 0 ;;
+    _sm_ask_key "y|s|a=abort|return=yes" "    $_r: $_action?"
+    case "$_MG_ANS" in
+      a|b) rm -f "$_msgfile"; log_major "$_r: [ABORT requested]"; return 77 ;;
+      s)   rm -f "$_msgfile"; log_major "$_r: skipped"; MC_N_SKIPPED=$((MC_N_SKIPPED + 1)); return 0 ;;
     esac
   fi
 
@@ -6108,10 +6161,10 @@ _PS_PLUS_EOF
   fi
 
   if [ "$INTERACTIVE" = 1 ]; then
-    _ans=$(_sm_ask "    $_r: push $_ahead commit(s) to $_up? [Y]es / [S]kip / [A]bort [Y/s/a]: ")
-    case "$_ans" in
-      a|A) log_major "$_r: [ABORT requested]"; return 77 ;;
-      s|S|n|N) log_major "$_r: skipped (push)"; PS_N_SKIPPED=$((PS_N_SKIPPED + 1)); return 0 ;;
+    _sm_ask_key "y|s|a=abort|return=yes" "    $_r: push $_ahead commit(s) to $_up?"
+    case "$_MG_ANS" in
+      a|b) log_major "$_r: [ABORT requested]"; return 77 ;;
+      s)   log_major "$_r: skipped (push)"; PS_N_SKIPPED=$((PS_N_SKIPPED + 1)); return 0 ;;
     esac
   fi
   # GIT_TERMINAL_PROMPT=0: an https remote with no credential helper makes
@@ -6549,10 +6602,10 @@ pull_one() {
   if [ "$INTERACTIVE" = 1 ]; then
     _pl_what="$_pl_strat $_behind commit(s)"
     [ "$_pl_isff" = 1 ] && _pl_what="fast-forward $_behind commit(s)"
-    _ans=$(_sm_ask "    $_r: $_pl_what? [Y]es / [S]kip / [A]bort [Y/s/a]: ")
-    case "$_ans" in
-      a|A) log_major "$_r: [ABORT requested]"; return 77 ;;
-      s|S|n|N) log_major "$_r: skipped ($_pl_strat)"; PL_N_SKIPPED=$((PL_N_SKIPPED + 1)); return 0 ;;
+    _sm_ask_key "y|s|a=abort|return=yes" "    $_r: $_pl_what?"
+    case "$_MG_ANS" in
+      a|b) log_major "$_r: [ABORT requested]"; return 77 ;;
+      s)   log_major "$_r: skipped ($_pl_strat)"; PL_N_SKIPPED=$((PL_N_SKIPPED + 1)); return 0 ;;
     esac
   fi
   # git's stderr is the ONLY place the reason lives -- it names the exact
@@ -7782,30 +7835,16 @@ _FL_ADD_EOF
   # each type — so all-Enter ≡ same outcome as plain 'go'. Choices that
   # only -i can pick are tagged [-i EXCLUSIVE CHOICE] in the prompt.
   # Returns non-zero (77) if the user picks 'a' (abort).
-  # _fl_parse_ans <answer>
-  # A per-item answer is applied to THIS item only, except:
-  #   'g' (lowercase) — GLOBAL: stop asking about EVERYTHING remaining, in
-  #        every type; finish the rest exactly like plain non-interactive 'go'.
-  # The destructive MODE letters are UPPERCASE on purpose (S/M/Z) — pressing
-  # shift is a small, deliberate act of will, so you can't flatten/zip/merge a
-  # repo with a careless lowercase keypress. Safe actions stay lowercase
-  # (k=skip, a=abort, g=go). To apply ONE mode to MANY repos at once, use the
-  # forced-mode command instead: 'flatten go --sidecar|--merge|--zip'.
-  # Sets _fl_ans_letter (the raw letter, case preserved) and _fl_ans_mode.
-  _fl_parse_ans() {
-    _fl_ans_mode=single
-    _fl_ans_letter=$1
-    case "$1" in
-      g) _fl_ans_mode=global ;;
-    esac
-  }
-
+  # Per-item interactive menus go through my-term.sh's term_key (offering w
+  # to write a note and re-ask, and b to write words sending it back/abort).
+  # The destructive MODE letters stay UPPERCASE on purpose (S/M/Z/U) — shift
+  # is a deliberate choice, and lowercase s/m/z are refused by term_key.
   _fl_interactive_collect() {
     _fl_choices_file=$1
     : > "$_fl_choices_file"
     _fl_total=$((_fl_n_registered + _fl_n_nested + _fl_n_orphan))
     _fl_idx=0
-    _fl_reg_bulk=""; _fl_reguninit_bulk=""; _fl_emb_bulk=""; _fl_orp_bulk=""
+    _fl_reguninit_bulk=""; _fl_orp_bulk=""
     _fl_global_go=0
     # Registered submodules. Using heredoc (not pipe) so _fl_idx updates
     # persist across iterations — piped 'while' runs in a subshell.
@@ -7817,7 +7856,7 @@ _FL_ADD_EOF
                 | sed 's/^submodule\.//;s/\.path$//' | head -1)
       if ! _fl_submodule_initialized "$_p"; then
         printf '\n%s[%s/%s] Submodule registered in .gitmodules but NEVER INITIALIZED (no .git present): %s%s\n' \
-          "$C_BOLD" "$_fl_idx" "$_fl_total" "$_p" "$C_RESET" >/dev/tty
+          "$C_BOLD" "$_fl_idx" "$_fl_total" "$_p" "$C_RESET" >&2
         if [ "$_fl_global_go" = 1 ]; then
           _ch=skip
           printf 'registered\t%s\t%s\n' "$_p" "$_ch" >> "$_fl_choices_file"
@@ -7825,67 +7864,51 @@ _FL_ADD_EOF
         fi
         if [ -n "$_fl_reguninit_bulk" ]; then
           _ch=$_fl_reguninit_bulk
-          printf "  (bulk choice in effect: %s)\n" "$_ch" >/dev/tty
+          printf "  (bulk choice in effect: %s)\n" "$_ch" >&2
           printf 'registered\t%s\t%s\n' "$_p" "$_ch" >> "$_fl_choices_file"
           continue
         fi
-        printf "  's' skip        — leave the .gitmodules registration as-is (default)\n" >/dev/tty
-        printf "  'x' deregister  — remove the .gitmodules/index registration; nothing to flatten/sidecar (no clone exists)    [-i EXCLUSIVE CHOICE]\n" >/dev/tty
-        printf "  'a' abort       — cancel the whole flatten\n" >/dev/tty
-        printf "  'g' go          — GO: apply the choices made so far NOW; every remaining undecided item is ignored (stops asking; a final Y/n confirm follows)\n" >/dev/tty
-        _ch=""
-        while [ -z "$_ch" ]; do
-          printf '  choice: ' >/dev/tty
-          IFS= read -r _ans </dev/tty || _ans=a
-          _fl_parse_ans "$_ans"
-          if [ "$_fl_ans_mode" = global ]; then
-            _ch=skip
-          else
-          case "$_fl_ans_letter" in
-            s)     _ch=skip ;;
-            x)     _ch=deregister ;;
-            a)     printf '  -> abort\n' >/dev/tty; return 77 ;;
-            *)     printf "  ? unrecognized: '%s' — please answer s, x, a, or g\n" "$_ans" >/dev/tty ;;
-          esac
-          fi
-        done
-        [ "$_fl_ans_mode" = typebulk ] && _fl_reguninit_bulk=$_ch
-        [ "$_fl_ans_mode" = global ]   && _fl_global_go=1
+        printf "  's' skip        — leave the .gitmodules registration as-is (default)\n" >&2
+        printf "  'x' deregister  — remove the .gitmodules/index registration; nothing to flatten/sidecar (no clone exists)    [-i EXCLUSIVE CHOICE]\n" >&2
+        printf "  'a' abort       — cancel the whole flatten\n" >&2
+        printf "  'g' go          — GO: apply the choices made so far NOW; every remaining undecided item is ignored (stops asking; a final Y/n confirm follows)\n" >&2
+        _mg_term_key "s|x=deregister|a=abort|g=apply choices so far" \
+          "[$_fl_idx/$_fl_total] Submodule registered in .gitmodules but NEVER INITIALIZED: $_p" || {
+            printf '  -> abort\n' >&2; return 77
+          }
+        case "$_MG_ANS" in
+          s) _ch=skip ;;
+          x) _ch=deregister ;;
+          g) _ch=skip; _fl_global_go=1 ;;
+          *) printf '  -> abort\n' >&2; return 77 ;;
+        esac
         printf 'registered\t%s\t%s\n' "$_p" "$_ch" >> "$_fl_choices_file"
         continue
       fi
       printf '\n%s[%s/%s] Submodule registered in .gitmodules: %s%s\n' \
-        "$C_BOLD" "$_fl_idx" "$_fl_total" "$_p" "$C_RESET" >/dev/tty
+        "$C_BOLD" "$_fl_idx" "$_fl_total" "$_p" "$C_RESET" >&2
       if [ "$_fl_global_go" = 1 ]; then
         _ch=skip
         printf 'registered\t%s\t%s\n' "$_p" "$_ch" >> "$_fl_choices_file"
         continue
       fi
-      printf "  'S' sidecar  — absorb files into the parent, RELOCATE git history into %s/%s (self-contained, portable, no parent-side bookkeeping)    [-i EXCLUSIVE CHOICE]\n" "$_p" "$GIT_SIDECAR_DIRNAME" >/dev/tty
-      printf "  'M' merge    — absorb files into the parent, DELETE nested git history under .git/modules/%s/ (a .git.merged snapshot is written first)    [-i EXCLUSIVE CHOICE]\n" "$_name" >/dev/tty
-      printf "  'i' ignore   — leave the submodule registered, untouched (default for registered subs)\n" >/dev/tty
-      printf "  'a' abort    — cancel the whole flatten\n" >/dev/tty
-      printf "  'g' go       — GO: apply the choices made so far NOW; every remaining undecided item is ignored (stops asking; a final Y/n confirm follows)\n" >/dev/tty
-      printf "  %s(modes are UPPERCASE on purpose — shift = a deliberate choice; to apply one mode to ALL: '%s flatten --sidecar|--merge go')%s\n" "$C_DIM" "$US" "$C_RESET" >/dev/tty
-      _ch=""
-      while [ -z "$_ch" ]; do
-        printf '  choice: ' >/dev/tty
-        IFS= read -r _ans </dev/tty || _ans=a
-        _fl_parse_ans "$_ans"
-        if [ "$_fl_ans_mode" = global ]; then
-          _ch=skip
-        else
-        case "$_fl_ans_letter" in
-          S)     _ch=sidecar ;;
-          M)     _ch=delete ;;   # 'merge' = delete history AFTER writing a .git.merged snapshot
-          i)     _ch=skip ;;     # 'ignore' = leave the submodule registered, untouched
-          a)     printf '  -> abort\n' >/dev/tty; return 77 ;;
-          s|m)   printf "  ? modes are UPPERCASE (shift): use '%s' — lowercase is not accepted for a destructive mode\n" "$(printf '%s' "$_ans" | tr 'a-z' 'A-Z')" >/dev/tty ;;
-          *)     printf "  ? unrecognized: '%s' — answer S, M (mode), or i, a, g\n" "$_ans" >/dev/tty ;;
-        esac
-        fi
-      done
-      [ "$_fl_ans_mode" = global ]   && _fl_global_go=1
+      printf "  'S' sidecar  — absorb files into the parent, RELOCATE git history into %s/%s (self-contained, portable, no parent-side bookkeeping)    [-i EXCLUSIVE CHOICE]\n" "$_p" "$GIT_SIDECAR_DIRNAME" >&2
+      printf "  'M' merge    — absorb files into the parent, DELETE nested git history under .git/modules/%s/ (a .git.merged snapshot is written first)    [-i EXCLUSIVE CHOICE]\n" "$_name" >&2
+      printf "  'i' ignore   — leave the submodule registered, untouched (default for registered subs)\n" >&2
+      printf "  'a' abort    — cancel the whole flatten\n" >&2
+      printf "  'g' go       — GO: apply the choices made so far NOW; every remaining undecided item is ignored (stops asking; a final Y/n confirm follows)\n" >&2
+      printf "  %s(modes are UPPERCASE on purpose — shift = a deliberate choice; to apply one mode to ALL: '%s flatten --sidecar|--merge go')%s\n" "$C_DIM" "$US" "$C_RESET" >&2
+      _mg_term_key "S=sidecar|M=merge|i=ignore|a=abort|g=apply choices so far" \
+        "[$_fl_idx/$_fl_total] Submodule registered in .gitmodules: $_p" || {
+          printf '  -> abort\n' >&2; return 77
+        }
+      case "$_MG_ANS" in
+        S) _ch=sidecar ;;
+        M) _ch=delete ;;   # 'merge' = delete history AFTER writing a .git.merged snapshot
+        i) _ch=skip ;;     # 'ignore' = leave the submodule registered, untouched
+        g) _ch=skip; _fl_global_go=1 ;;
+        *) printf '  -> abort\n' >&2; return 77 ;;
+      esac
       printf 'registered\t%s\t%s\n' "$_p" "$_ch" >> "$_fl_choices_file"
     done <<_FL_REG_EOF
 $_fl_registered
@@ -7896,47 +7919,39 @@ _FL_REG_EOF
       _fl_idx=$((_fl_idx + 1))
       _p=$(printf '%s' "$_np_git" | sed 's|/\.git$||')
       printf '\n%s[%s/%s] Embedded nested git repo (not registered): %s%s\n' \
-        "$C_BOLD" "$_fl_idx" "$_fl_total" "$_p" "$C_RESET" >/dev/tty
+        "$C_BOLD" "$_fl_idx" "$_fl_total" "$_p" "$C_RESET" >&2
       _fl_item_dead=0
       _fl_realize_would_fail "$_p" && _fl_item_dead=1
       if [ "$_fl_item_dead" = 1 ]; then
         printf "  %s⚠ this item's git history is already gone (its gitdir pointer doesn't resolve, even via %s) — 'S' sidecar will fail here; use 'M' merge instead%s\n" \
-          "$C_YELLOW" "$GIT_SIDECAR_DIRNAME" "$C_RESET" >/dev/tty
+          "$C_YELLOW" "$GIT_SIDECAR_DIRNAME" "$C_RESET" >&2
       fi
       if [ "$_fl_global_go" = 1 ]; then
         _ch=skip
         printf 'embedded\t%s\t%s\n' "$_p" "$_ch" >> "$_fl_choices_file"
         continue
       fi
-      printf "  'S' sidecar  — absorb files into the parent, RELOCATE history into %s/%s (self-contained, no live .git left)    [-i EXCLUSIVE CHOICE]\n" "$_p" "$GIT_SIDECAR_DIRNAME" >/dev/tty
-      printf "  'M' merge    — absorb files into the parent AND move this repo's history into it (objects transplanted, refs pinned under %s/; the nested .git then goes away, restore it with 'unflatten --merge')\n" "$MERGED_REFS_ROOT" >/dev/tty
-      printf "  'Z' zip      — ARCHIVE the nested .git into %s/.git.zip and commit ONLY that archive (history kept, compressed; worktree files left as-is; restore with 'unflatten --zip')    [-i EXCLUSIVE CHOICE]\n" "$_p" >/dev/tty
-      printf "  'i' ignore   — leave this repo alone    [-i EXCLUSIVE CHOICE]\n" >/dev/tty
-      printf "  'a' abort    — cancel the whole flatten\n" >/dev/tty
-      printf "  'g' go       — GO: apply the choices made so far NOW; every remaining undecided item is ignored (stops asking; a final Y/n confirm follows)\n" >/dev/tty
-      printf "  %s(modes are UPPERCASE on purpose — shift = a deliberate choice; to apply one mode to ALL: '%s flatten --sidecar|--merge|--zip go')%s\n" "$C_DIM" "$US" "$C_RESET" >/dev/tty
-      _ch=""
-      while [ -z "$_ch" ]; do
-        printf '  choice: ' >/dev/tty
-        IFS= read -r _ans </dev/tty || _ans=a
-        _fl_parse_ans "$_ans"
-        if [ "$_fl_ans_mode" = global ]; then
-          _ch=skip
-        else
-        case "$_fl_ans_letter" in
-          S)     _ch=sidecar ;;
-          M)     _ch=delete ;;   # 'merge' = delete .git AFTER writing a .git.merged snapshot
-          Z)     _ch=zip ;;
-          i)     _ch=skip ;;     # 'ignore' = leave this repo alone
-          a)     printf '  -> abort\n' >/dev/tty; return 77 ;;
-          s|m|z) printf "  ? modes are UPPERCASE (shift): use '%s' — lowercase is not accepted for a destructive mode\n" "$(printf '%s' "$_ans" | tr 'a-z' 'A-Z')" >/dev/tty ;;
-          *)     printf "  ? unrecognized: '%s' — answer S, M, Z (mode), or i, a, g\n" "$_ans" >/dev/tty ;;
-        esac
-        fi
-      done
-      [ "$_fl_ans_mode" = global ]   && _fl_global_go=1
+      printf "  'S' sidecar  — absorb files into the parent, RELOCATE history into %s/%s (self-contained, no live .git left)    [-i EXCLUSIVE CHOICE]\n" "$_p" "$GIT_SIDECAR_DIRNAME" >&2
+      printf "  'M' merge    — absorb files into the parent AND move this repo's history into it (objects transplanted, refs pinned under %s/; the nested .git then goes away, restore it with 'unflatten --merge')\n" "$MERGED_REFS_ROOT" >&2
+      printf "  'Z' zip      — ARCHIVE the nested .git into %s/.git.zip and commit ONLY that archive (history kept, compressed; worktree files left as-is; restore with 'unflatten --zip')    [-i EXCLUSIVE CHOICE]\n" "$_p" >&2
+      printf "  'i' ignore   — leave this repo alone    [-i EXCLUSIVE CHOICE]\n" >&2
+      printf "  'a' abort    — cancel the whole flatten\n" >&2
+      printf "  'g' go       — GO: apply the choices made so far NOW; every remaining undecided item is ignored (stops asking; a final Y/n confirm follows)\n" >&2
+      printf "  %s(modes are UPPERCASE on purpose — shift = a deliberate choice; to apply one mode to ALL: '%s flatten --sidecar|--merge|--zip go')%s\n" "$C_DIM" "$US" "$C_RESET" >&2
+      _mg_term_key "S=sidecar|M=merge|Z=zip|i=ignore|a=abort|g=apply choices so far" \
+        "[$_fl_idx/$_fl_total] Embedded nested git repo (not registered): $_p" || {
+          printf '  -> abort\n' >&2; return 77
+        }
+      case "$_MG_ANS" in
+        S) _ch=sidecar ;;
+        M) _ch=delete ;;   # 'merge' = delete .git AFTER writing a .git.merged snapshot
+        Z) _ch=zip ;;
+        i) _ch=skip ;;     # 'ignore' = leave this repo alone
+        g) _ch=skip; _fl_global_go=1 ;;
+        *) printf '  -> abort\n' >&2; return 77 ;;
+      esac
       if { [ "$_ch" = sidecar ] || [ "$_ch" = zip ]; } && [ "$_fl_item_dead" = 1 ]; then
-        printf "  (this item's history is already gone — %s would fail; applying 'merge' here instead)\n" "$_ch" >/dev/tty
+        printf "  (this item's history is already gone — %s would fail; applying 'merge' here instead)\n" "$_ch" >&2
         _ch=delete
       fi
       printf 'embedded\t%s\t%s\n' "$_p" "$_ch" >> "$_fl_choices_file"
@@ -7948,14 +7963,14 @@ _FL_EMB_EOF
       [ -n "$_p" ] || continue
       _fl_idx=$((_fl_idx + 1))
       printf '\n%s[%s/%s] Orphan gitlink (path is 160000 in index but missing from .gitmodules): %s%s\n' \
-        "$C_BOLD" "$_fl_idx" "$_fl_total" "$_p" "$C_RESET" >/dev/tty
+        "$C_BOLD" "$_fl_idx" "$_fl_total" "$_p" "$C_RESET" >&2
       if grep -qF "$(printf 'embedded\t%s\tsidecar' "$_p")" "$_fl_choices_file" 2>/dev/null; then
         # Moot: 'sidecar' was already chosen for this exact path above,
         # which clears this stale gitlink unconditionally — asking here
         # would offer a choice that doesn't actually do anything, so
         # don't ask at all; just say so and move on.
         printf "  %s(already handled — 'sidecar' above clears this stale gitlink automatically)%s\n" \
-          "$C_YELLOW" "$C_RESET" >/dev/tty
+          "$C_YELLOW" "$C_RESET" >&2
         printf 'orphan\t%s\tunstage\n' "$_p" >> "$_fl_choices_file"
         continue
       fi
@@ -7966,32 +7981,24 @@ _FL_EMB_EOF
       fi
       if [ -n "$_fl_orp_bulk" ]; then
         _ch=$_fl_orp_bulk
-        printf "  (bulk choice in effect: %s)\n" "$_ch" >/dev/tty
+        printf "  (bulk choice in effect: %s)\n" "$_ch" >&2
         printf 'orphan\t%s\t%s\n' "$_p" "$_ch" >> "$_fl_choices_file"
         continue
       fi
-      printf "  'u' unstage   — remove the gitlink from the parent index (standard 'go')\n" >/dev/tty
-      printf "  's' skip      — leave gitlink in place    [-i EXCLUSIVE CHOICE]\n" >/dev/tty
-      printf "  'a' abort     — cancel the whole flatten\n" >/dev/tty
-      printf "  'g' go        — GO: apply the choices made so far NOW; every remaining undecided item is ignored (stops asking; a final Y/n confirm follows)\n" >/dev/tty
-      _ch=""
-      while [ -z "$_ch" ]; do
-        printf '  choice: ' >/dev/tty
-        IFS= read -r _ans </dev/tty || _ans=a
-        _fl_parse_ans "$_ans"
-        if [ "$_fl_ans_mode" = global ]; then
-          _ch=skip
-        else
-        case "$_fl_ans_letter" in
-          u)     _ch=unstage ;;
-          s)     _ch=skip ;;
-          a)     printf '  -> abort\n' >/dev/tty; return 77 ;;
-          *)     printf "  ? unrecognized: '%s' — please answer u, s, a, or g\n" "$_ans" >/dev/tty ;;
-        esac
-        fi
-      done
-      [ "$_fl_ans_mode" = typebulk ] && _fl_orp_bulk=$_ch
-      [ "$_fl_ans_mode" = global ]   && _fl_global_go=1
+      printf "  'U' unstage   — remove the gitlink from the parent index (standard 'go')\n" >&2
+      printf "  's' skip      — leave gitlink in place    [-i EXCLUSIVE CHOICE]\n" >&2
+      printf "  'a' abort     — cancel the whole flatten\n" >&2
+      printf "  'g' go        — GO: apply the choices made so far NOW; every remaining undecided item is ignored (stops asking; a final Y/n confirm follows)\n" >&2
+      _mg_term_key "U=unstage|s|a=abort|g=apply choices so far" \
+        "[$_fl_idx/$_fl_total] Orphan gitlink (missing from .gitmodules): $_p" || {
+          printf '  -> abort\n' >&2; return 77
+        }
+      case "$_MG_ANS" in
+        U) _ch=unstage ;;
+        s) _ch=skip ;;
+        g) _ch=skip; _fl_global_go=1 ;;
+        *) printf '  -> abort\n' >&2; return 77 ;;
+      esac
       printf 'orphan\t%s\t%s\n' "$_p" "$_ch" >> "$_fl_choices_file"
     done <<_FL_ORP_EOF
 $_fl_orphan
@@ -8063,21 +8070,19 @@ _FL_ORP_EOF
       fi
       printf '\n%sEach listed directory'\''s git HISTORY WILL BE LOST (unrecoverable unless backed up).%s\n' \
         "$C_RED$C_BOLD" "$C_RESET"
-      printf '%sType exactly '\''yes'\'' to proceed with these deletions, anything else to abort:%s ' \
-        "$C_RED$C_BOLD" "$C_RESET" >/dev/tty
-      IFS= read -r _fl_confirm </dev/tty || _fl_confirm=''
-      if [ "$_fl_confirm" != "yes" ]; then
+      _fl_c_rc=0
+      _mg_term_line "Type exactly 'yes' to proceed with these deletions, anything else to abort: " || _fl_c_rc=$?
+      _fl_confirm=$_MG_ANS
+      if [ "$_fl_c_rc" -ne 0 ] || [ "$_fl_confirm" != "yes" ]; then
         log_major "deletions NOT confirmed (expected literal 'yes', got: '$_fl_confirm') — aborting"
         return 77
       fi
       echo
     fi
-    printf '  Proceed with these choices?  %s[Y]es%s / %s[a]bort%s: ' \
-      "$C_GREEN" "$C_RESET" "$C_RED" "$C_RESET" >/dev/tty
-    IFS= read -r _ans </dev/tty || _ans=a
-    case "$_ans" in
-      a|A) echo "Aborted." >&2; return 77 ;;
-      *)   return 0 ;;
+    _mg_term_key "y|a=abort|return=yes" "  Proceed with these choices?" || { echo "Aborted." >&2; return 77; }
+    case "$_MG_ANS" in
+      y|return) return 0 ;;
+      *)        echo "Aborted." >&2; return 77 ;;
     esac
   }
 
@@ -9525,14 +9530,14 @@ _FL_ZIP_EOF
     printf '    This is NOT revertible — every other my-git operation is.\n'
     printf '    To keep the history instead:  %s flatten --merge go   (absorbs it into this repo)\n' "$US"
     printf '                             or:  %s flatten --sidecar go | --zip go\n\n' "$US"
-    if [ ! -r /dev/tty ]; then
+    _fl_rm_rc=0
+    _mg_term_line "Type exactly 'I am sure' to proceed, anything else to abort: " || _fl_rm_rc=$?
+    if [ "$_fl_rm_rc" -eq 2 ]; then
       log_error "--rm-git needs interactive confirmation but no TTY is available"
       exit 1
     fi
-    printf '%sType exactly '\''I am sure'\'' to proceed, anything else to abort:%s ' \
-      "$C_RED$C_BOLD" "$C_RESET" >/dev/tty
-    IFS= read -r _fl_confirm </dev/tty || _fl_confirm=''
-    if [ "$_fl_confirm" != "I am sure" ]; then
+    _fl_confirm=$_MG_ANS
+    if [ "$_fl_rm_rc" -ne 0 ] || [ "$_fl_confirm" != "I am sure" ]; then
       log_major "--rm-git: aborted (expected literal 'I am sure', got: '$_fl_confirm') — nothing was deleted"
       exit 1
     fi
@@ -11942,14 +11947,14 @@ cmd_purge() {
   printf '    You MUST force-push afterwards, and every OTHER clone of it must be\n'
   printf '    re-cloned or hard-reset — their history no longer matches.\n'
   printf '    A full backup of .git is taken first; its path is printed at the end.\n\n'
-  if [ ! -r /dev/tty ]; then
+  _pg_rc=0
+  _mg_term_line "Type exactly 'I am sure' to proceed, anything else to abort: " || _pg_rc=$?
+  if [ "$_pg_rc" -eq 2 ]; then
     log_error "purge needs interactive confirmation but no TTY is available"
     exit 1
   fi
-  printf '%sType exactly '\''I am sure'\'' to proceed, anything else to abort:%s ' \
-    "$C_RED$C_BOLD" "$C_RESET" >/dev/tty
-  IFS= read -r _pg_confirm </dev/tty || _pg_confirm=''
-  if [ "$_pg_confirm" != "I am sure" ]; then
+  _pg_confirm=$_MG_ANS
+  if [ "$_pg_rc" -ne 0 ] || [ "$_pg_confirm" != "I am sure" ]; then
     log_major "purge: aborted (expected literal 'I am sure', got: '$_pg_confirm') — nothing was changed"
     exit 1
   fi
@@ -14331,7 +14336,7 @@ NEW nested repos are NEVER swept in:
 
   Under -i:
       warn            you get a CHOICE per repo:
-                        [s]hadow / sub[m]odule / [i]gnore / [L]eave / [a]bort
+                        [S]hadow / sub[m]odule / [i]gnore / [L]eave / [a]bort
                       sub[m]odule delegates to 'sm', which prompts for a URL
                       when the repo has no origin.
       shadow/ignore   each action is confirmed first: [Y]es / [S]kip /
@@ -15919,20 +15924,43 @@ show_help() {
 _sm_IGNORE_MARKER='my-git.ignore'
 _sm_PREEXISTING_SUFFIX='.preexisting.'
 
-_sm_ask() {
-  _prompt=$1
-  if [ -r /dev/tty ]; then
-    printf '%s' "$_prompt" >/dev/tty
-    IFS= read -r _ans </dev/tty || _ans=''
-    # Strip all whitespace (including trailing CR from CRLF-ish terminals)
-    # so case-matches like a|A actually fire for typed single-char answers.
-    _ans=$(printf '%s' "$_ans" | tr -d '[:space:]')
-    printf '%s' "$_ans"
-  else
-    printf 'error: interactive prompt needed but no TTY available: %s\n' \
-      "$_prompt" >&2
+# _sm_ask_key <keys> <question>
+#   Ask one key through py/my-term's shared prompt (offers w and b).
+#   Sets _MG_ANS; exits 4 when no terminal is available, exits 130 on
+#   Ctrl-C, and maps cancel/EOF (rc 1) to 'a' (abort) so callers never
+#   treat a closed terminal as "yes".
+_sm_ask_key() {
+  _sak_rc=0
+  _mg_term_key "$1" "$2" || _sak_rc=$?
+  if [ "$_sak_rc" -eq 2 ]; then
+    printf 'error: interactive prompt needed but no TTY available: %s\n' "$2" >&2
     exit 4
   fi
+  if [ "$_sak_rc" -ne 0 ]; then
+    _MG_ANS="a"
+  fi
+  return 0
+}
+
+# _sm_ask_line <prompt> [<default>]
+#   Read one edited line through py/my-term's shared prompt. Sets _MG_ANS;
+#   exits 4 when no terminal is available, exits 130 on Ctrl-C, and leaves
+#   _MG_ANS empty on Esc/EOF.
+_sm_ask_line() {
+  _sal_rc=0
+  if [ $# -ge 2 ]; then
+    _mg_term_line "$1" "$2" || _sal_rc=$?
+  else
+    _mg_term_line "$1" || _sal_rc=$?
+  fi
+  if [ "$_sal_rc" -eq 2 ]; then
+    printf 'error: interactive prompt needed but no TTY available: %s\n' "$1" >&2
+    exit 4
+  fi
+  if [ "$_sal_rc" -ne 0 ]; then
+    _MG_ANS=""
+  fi
+  return 0
 }
 
 _sm_record_change() {
@@ -17238,15 +17266,21 @@ _sm_run_here() {
       printf '    would pair with: %s\n' "$_orig"
       if [ -e "$_orig" ]; then
         printf '    note: "%s" currently exists — merging is NOT automatic\n' "$_orig"
-        _ans=$(_sm_ask "    [K]eep (do nothing) / [D]elete leftover / [A]bort? [K/d/a]: ")
+        _sm_ask_key "k=keep|d=delete|a=abort|return=keep" "    Leftover $_lo: keep, delete, or abort?"
       else
         printf '    note: "%s" does not exist — leftover can be restored in place\n' "$_orig"
-        _ans=$(_sm_ask "    [R]estore leftover to original / [D]elete / [K]eep / [A]bort? [R/d/k/a]: ")
+        _sm_ask_key "r=restore|d=delete|k=keep|a=abort|return=restore" "    Leftover $_lo: restore, delete, keep, or abort?"
       fi
-      case "$_ans" in
-        d|D) rm -rf -- "$_lo" && echo "    deleted." ;;
-        r|R) [ ! -e "$_orig" ] && mv -- "$_lo" "$_orig" && echo "    restored." ;;
-        a|A) echo "Aborted."; exit 77 ;;
+      case "$_MG_ANS" in
+        d)   rm -rf -- "$_lo" && echo "    deleted." ;;
+        r)   [ ! -e "$_orig" ] && mv -- "$_lo" "$_orig" && echo "    restored." ;;
+        a|b) echo "Aborted."; exit 77 ;;
+        return)
+          if [ ! -e "$_orig" ]; then
+            mv -- "$_lo" "$_orig" && echo "    restored."
+          else
+            echo "    kept."
+          fi ;;
         *)   echo "    kept." ;;
       esac
     done
@@ -17287,10 +17321,10 @@ _sm_run_here() {
       printf '\nSTALE    %s/%s  (registered as name=%s, %s)\n' \
         "$(pwd -P)" "$_cs_sp" "$_cs_name" "$_cs_why" >&2
       if [ "$_sm_interactive" -eq 1 ]; then
-        _ans=$(_sm_ask "    Remove stale registration? [Y]es / [S]kip / [A]bort: ")
-        case "$_ans" in
-          a|A) echo "Aborted by user." >&2; exit 77 ;;
-          s|S|n|N) echo "    skipped." >&2; continue ;;
+        _sm_ask_key "y|s|a=abort|return=yes" "    Remove stale registration $_cs_sp?"
+        case "$_MG_ANS" in
+          a|b) echo "Aborted by user." >&2; exit 77 ;;
+          s)   echo "    skipped." >&2; continue ;;
         esac
       fi
       printf '    removing .gitmodules entry, .git/config entry, index entry, .git/modules/%s\n' "$_cs_name" >&2
@@ -18029,10 +18063,10 @@ _CS_EOF
         printf 'WARN     %s remote.origin.url = %s\n' "$_csp" "$_rurl" >&2
         printf '         about to register as       = %s\n' "$_curl" >&2
         if [ "$_sm_interactive" -eq 1 ]; then
-          _ans=$(_sm_ask "         URLs differ. Proceed anyway? [y/N/a]: ")
-          case "$_ans" in
-            y|Y) : ;;
-            a|A) return 2 ;;
+          _sm_ask_key "y|n|a=abort|return=no" "         URLs differ. Proceed anyway?"
+          case "$_MG_ANS" in
+            y)   : ;;
+            a|b) return 2 ;;
             *)   echo "         refused — skipping." >&2; return 1 ;;
           esac
         else
@@ -18045,9 +18079,9 @@ _CS_EOF
     if [ "$_sm_interactive" -eq 1 ]; then
       _size=$(du -sh -- "$_csp" 2>/dev/null | awk '{print $1}')
       [ -z "$_size" ] && _size="?"
-      _ans=$(_sm_ask "         create a persistent tar backup of $_csp ($_size) to /tmp before proceeding? [y/N]: ")
-      case "$_ans" in
-        y|Y)
+      _sm_ask_key "y|n|return=no" "         create a persistent tar backup of $_csp ($_size) to /tmp before proceeding?"
+      case "$_MG_ANS" in
+        y)
           _bfile=$(mktemp -u "${TMPDIR:-/tmp}/${US}.sm-backup.$(printf '%s' "$_csp" | tr / _).XXXXXX").tar
           if tar -cf "$_bfile" -- "$_csp" 2>/dev/null; then
             printf 'BACKUP   %s -> %s\n' "$_csp" "$_bfile"
@@ -18056,6 +18090,7 @@ _CS_EOF
             rm -f "$_bfile" 2>/dev/null
           fi
           ;;
+        a|b) return 2 ;;
         *) : ;;
       esac
     fi
@@ -18069,26 +18104,26 @@ _CS_EOF
     if [ "$_sm_interactive" -eq 1 ]; then
       while _sm_url_is_suspicious "$_url"; do
         printf '\n    The URL "%s" uses an unusual scheme that often fails.\n' "$_url"
-        _ans=$(_sm_ask "    [U]se anyway / [E]dit / [S]kip / [I]gnore permanently / [A]bort? [U/e/s/i/a]: ")
-        case "$_ans" in
-          e|E)
-            _new=$(_sm_ask "    New URL: ")
-            _new=$(_sm_normalize_url "$_new")
+        _sm_ask_key "U=use anyway|e|s|i=ignore|a=abort|return=use anyway" "    Suspicious URL for $_sp: $_url"
+        case "$_MG_ANS" in
+          e)
+            _sm_ask_line "    New URL: " "$_url"
+            _new=$(_sm_normalize_url "$_MG_ANS")
             if [ -n "$_new" ] && [ "$_new" != "$_url" ]; then
               _pre_cfg=$(_sm_resolve_cfg "${_sp}/.git" "$_sp")
               _sm_persist_url_change "$_pre_cfg" "$_new" "$_orig_url" || true
               _url=$_new
             fi
             ;;
-          s|S) return 1 ;;
-          i|I)
+          s) return 1 ;;
+          i)
             _gp=$(_sm_gitpath_for "$_sp")
             if [ -n "$_gp" ]; then
               _sm_mark_ignored "$_gp" "$_sp" && return 3 || return 1
             fi
             return 1 ;;
-          a|A) return 2 ;;
-          u|U|'') break ;;
+          a|b) return 2 ;;
+          U|return) break ;;
           *) : ;;
         esac
       done
@@ -18170,9 +18205,9 @@ _CS_EOF
       printf '      [F]orce   git submodule add -f                (leaves .gitignore stale)\n'
       printf '      [S]kip    respect .gitignore                  (.gitignore IS the marker)\n'
       printf '      [A]bort\n'
-      _ans=$(_sm_ask "    Choice? [N/f/s/a]: ")
-      case "$_ans" in
-        n|N|'')
+      _sm_ask_key "N=negate|f=force|s|a=abort|return=negate" "    $_sp is matched by .gitignore — choose:"
+      case "$_MG_ANS" in
+        N|return)
           # Append !<rel>/ to the matching .gitignore, AND additionally
           # unignore every ancestor dir that is itself excluded. Git's
           # gitignore rule: "It is not possible to re-include a file if
@@ -18235,9 +18270,9 @@ _CS_EOF
           done
           # Fall through — git submodule add will now succeed without -f.
           ;;
-        f|F) _ignpath_force=1 ;;
-        s|S) return 1 ;;
-        a|A) return 2 ;;
+        f)   _ignpath_force=1 ;;
+        s)   return 1 ;;
+        a|b) return 2 ;;
         *)   return 1 ;;
       esac
     fi
@@ -18350,23 +18385,25 @@ _CS_EOF
         _enc=$(_sm_enclosing_submodule "$_sp" || true)
         printf '\n    %s lives inside an existing submodule%s.\n' \
           "$_sp" "$([ -n "$_enc" ] && printf ' (%s)' "$_enc")"
-        printf '    Options: [S]kip / [P]arent-add / [I]gnore / [A]bort\n'
-        _ans=$(_sm_ask "    Choice? [S/p/i/a]: ")
-        case "$_ans" in
-          p|P)
+        printf '    Options: [s]kip / [p]arent-add / [i]gnore / [a]bort\n'
+        _sm_ask_key "s|p=parent-add|i=ignore|a=abort|return=skip" "    $_sp lives inside an existing submodule — choose:"
+        case "$_MG_ANS" in
+          p)
             [ -z "$_enc" ] && { echo "    (no enclosing submodule — skipping)" >&2; return 1; }
             _rel=${_sp#"$_enc"/}
             printf '\n    Run inside the enclosing submodule:\n'
             printf '        cd %s && git submodule add %s %s && cd -\n' "$_enc" "$_url" "$_rel"
             printf '        git add %s\n' "$_enc"
-            printf '    Press Enter to continue (skipping for now)...'
-            _sm_ask '' >/dev/null
+            _sm_ask_key "return=continue" "    Press Enter to continue (skipping for now)..."
+            case "$_MG_ANS" in
+              a|b) return 2 ;;
+            esac
             return 1 ;;
-          i|I)
+          i)
             _gp=$(_sm_gitpath_for "$_sp")
             [ -n "$_gp" ] && _sm_mark_ignored "$_gp" "$_sp" && return 3
             return 1 ;;
-          a|A) return 2 ;;
+          a|b) return 2 ;;
           *)   return 1 ;;
         esac
       fi
@@ -18402,14 +18439,14 @@ _CS_EOF
         [ -n "$_stale_url" ] && printf '        (remembers origin=%s)\n' "$_stale_url"
         printf '    This is leftover from an earlier interrupted run.\n'
         printf '    Options:\n'
-        printf '      [R]euse   — pass --force to git submodule add (keeps existing gitdir)\n'
-        printf '      [D]elete  — remove the stale gitdir, then retry fresh\n'
-        printf '      [S]kip    — leave as-is for now\n'
-        printf '      [I]gnore  — write ignore marker\n'
-        printf '      [A]bort\n'
-        _ans=$(_sm_ask "    Choice? [R/d/s/i/a]: ")
-        case "$_ans" in
-          r|R)
+        printf '      [r]euse   — pass --force to git submodule add (keeps existing gitdir)\n'
+        printf '      [d]elete  — remove the stale gitdir, then retry fresh\n'
+        printf '      [s]kip    — leave as-is for now\n'
+        printf '      [i]gnore  — write ignore marker\n'
+        printf '      [a]bort\n'
+        _sm_ask_key "r=reuse|d=delete|s|i=ignore|a=abort|return=reuse" "    Stale submodule gitdir for $_sp — choose:"
+        case "$_MG_ANS" in
+          r|return)
             printf 'ADD      %s  <-  %s   [--force reusing stale gitdir]\n' "$_sp" "$_url"
             _errlog=$(mg_mktemp submoderr)
             _sm_safe_git "$_sm_toplevel" submodule add --force "$_url" "$_sp" 2>"$_errlog"
@@ -18428,7 +18465,7 @@ _CS_EOF
             _sm_swap_in_backup
             return 1
             ;;
-          d|D)
+          d)
             printf '    removing %s\n' "$_stale_gitdir"
             rm -rf -- "$_stale_gitdir" || {
               echo "    (failed to remove — skipping)" >&2
@@ -18439,13 +18476,13 @@ _CS_EOF
             rm -rf -- "$_sp" 2>/dev/null || true
             continue
             ;;
-          i|I)
+          i)
             _sm_swap_in_backup
             _gp=$(_sm_gitpath_for "$_sp")
             [ -n "$_gp" ] && _sm_mark_ignored "$_gp" "$_sp" && return 3
             return 1
             ;;
-          a|A)
+          a|b)
             _sm_swap_in_backup
             return 2
             ;;
@@ -18472,17 +18509,17 @@ _CS_EOF
         return 1
       fi
 
-      _ans=$(_sm_ask "    [R]etry with new URL / [S]kip / [I]gnore / [A]bort? [R/s/i/a]: ")
-      case "$_ans" in
-        s|S) _sm_swap_in_backup; return 1 ;;
-        i|I) _sm_swap_in_backup
-             _gp=$(_sm_gitpath_for "$_sp")
-             [ -n "$_gp" ] && _sm_mark_ignored "$_gp" "$_sp" && return 3
-             return 1 ;;
-        a|A) _sm_swap_in_backup; return 2 ;;
+      _sm_ask_key "r=retry|s|i=ignore|a=abort|return=retry" "    Submodule add failed for $_sp — retry with new URL?"
+      case "$_MG_ANS" in
+        s) _sm_swap_in_backup; return 1 ;;
+        i) _sm_swap_in_backup
+           _gp=$(_sm_gitpath_for "$_sp")
+           [ -n "$_gp" ] && _sm_mark_ignored "$_gp" "$_sp" && return 3
+           return 1 ;;
+        a|b) _sm_swap_in_backup; return 2 ;;
         *)
-          _new=$(_sm_ask "    New URL: ")
-          _new=$(_sm_normalize_url "$_new")
+          _sm_ask_line "    New URL: " "$_url"
+          _new=$(_sm_normalize_url "$_MG_ANS")
           if [ -z "$_new" ]; then
             _sm_swap_in_backup; return 1
           fi
@@ -18529,10 +18566,10 @@ _CS_EOF
         # $old holds the submodule NAME (from the .gitmodules key), $sp the path.
         printf '\nSTALE    %s  (registered as name=%s, no directory on disk)\n' "$sp" "$old"
         if [ "$_sm_interactive" -eq 1 ]; then
-          _ans=$(_sm_ask "    Remove stale registration? [Y]es / [S]kip / [A]bort: ")
-          case "$_ans" in
-            a|A) echo "Aborted by user." >&2; exit 77 ;;
-            s|S|n|N) echo "    skipped."; _sm_skipped=$((_sm_skipped + 1)); continue ;;
+          _sm_ask_key "y|s|a=abort|return=yes" "    Remove stale registration $sp?"
+          case "$_MG_ANS" in
+            a|b) echo "Aborted by user." >&2; exit 77 ;;
+            s)   echo "    skipped."; _sm_skipped=$((_sm_skipped + 1)); continue ;;
           esac
         fi
         printf '    removing .gitmodules entry, .git/config entry, index entry, .git/modules/%s\n' "$old"
@@ -18572,10 +18609,10 @@ _CS_EOF
           printf '    warning: nested repo at %s has: %s\n' "$sp" "$_risk_msg"
           printf '    The rebind re-clones from origin and would lose this.\n'
           if [ "$_sm_interactive" -eq 1 ]; then
-            _ans=$(_sm_ask "    [P]roceed / [S]kip / [A]bort? [p/S/a]: ")
-            case "$_ans" in
-              p|P) : ;;
-              a|A) echo "Aborted by user." >&2; exit 77 ;;
+            _sm_ask_key "p=proceed|s|a=abort|return=skip" "    Rebind $sp with risky state?"
+            case "$_MG_ANS" in
+              p)   : ;;
+              a|b) echo "Aborted by user." >&2; exit 77 ;;
               *)   echo "    skipped."; _sm_skipped=$((_sm_skipped + 1)); continue ;;
             esac
           else
@@ -18624,12 +18661,12 @@ _CS_EOF
         printf '    Options:\n'
         printf '      [U]pdate .gitmodules path (%s -> %s) AND remove the ignore marker,\n' "$old" "$sp"
         printf '          then rebind in place (preserves local branches / commits / changes)\n'
-        printf '      [R]emove ignore marker only; leave .gitmodules entry as-is\n'
+        printf '      [r]emove ignore marker only; leave .gitmodules entry as-is\n'
         printf '          (next "%s sm go" will treat this as a moved submodule)\n' "$US"
-        printf '      [S]kip  / [A]bort\n'
-        _ans=$(_sm_ask "    Choice? [U/r/s/a]: ")
-        case "$_ans" in
-          u|U|'')
+        printf '      [s]kip  / [a]bort\n'
+        _sm_ask_key "U=update|r=remove|s|a=abort|return=update" "    Resolve conflict for $sp ($old -> $sp):"
+        case "$_MG_ANS" in
+          U|return)
             _gp=$(_sm_gitpath_for "$sp")
             if [ -n "$_gp" ]; then
               _mk=$(_sm_ignore_marker_path "$_gp" "$sp")
@@ -18657,10 +18694,10 @@ _CS_EOF
             if [ -n "$_risk_msg" ]; then
               printf '    warning: nested repo at %s has: %s\n' "$sp" "$_risk_msg"
               printf '    The rebind re-clones from origin and would lose this.\n'
-              _ans2=$(_sm_ask "    [P]roceed / [S]kip / [A]bort? [p/S/a]: ")
-              case "$_ans2" in
-                p|P) : ;;
-                a|A) echo "Aborted by user." >&2; exit 77 ;;
+              _sm_ask_key "p=proceed|s|a=abort|return=skip" "    Rebind $sp with risky state?"
+              case "$_MG_ANS" in
+                p)   : ;;
+                a|b) echo "Aborted by user." >&2; exit 77 ;;
                 *)   echo "    skipped."; _sm_skipped=$((_sm_skipped + 1)); continue ;;
               esac
             fi
@@ -18691,7 +18728,7 @@ _CS_EOF
               3) _sm_newly_ignored=$((_sm_newly_ignored + 1)) ;;
             esac
             continue ;;
-          r|R)
+          r)
             _gp=$(_sm_gitpath_for "$sp")
             if [ -n "$_gp" ]; then
               _mk=$(_sm_ignore_marker_path "$_gp" "$sp")
@@ -18704,7 +18741,7 @@ _CS_EOF
             fi
             _sm_skipped=$((_sm_skipped + 1))
             continue ;;
-          a|A) echo "Aborted by user." >&2; exit 77 ;;
+          a|b) echo "Aborted by user." >&2; exit 77 ;;
           *)   echo "    skipped."; _sm_skipped=$((_sm_skipped + 1)); continue ;;
         esac
         ;;
@@ -18714,10 +18751,11 @@ _CS_EOF
       prompt-url|prompt-url-untrack)
         printf '\n    No origin URL recorded for %s.\n' "$sp"
         if [ "$_sm_interactive" -eq 1 ]; then
-          _ans=$(_sm_ask "    Enter URL, or [I]gnore permanently, [A]bort, or blank to skip: ")
+          _sm_ask_line "    Enter URL, or [I]gnore permanently, [A]bort, or blank to skip: "
         else
-          _ans=$(_sm_ask "    Enter URL, or [A]bort, or blank to skip: ")
+          _sm_ask_line "    Enter URL, or [A]bort, or blank to skip: "
         fi
+        _ans=$(printf '%s' "$_MG_ANS" | tr -d '[:space:]')
         case "$_ans" in
           i|I)
             _gp=$(_sm_gitpath_for "$sp")
@@ -18869,10 +18907,10 @@ _CS_EOF
         for _p in "$@"; do
           printf '       %s\n' "$_p"
         done
-        _ans=$(_sm_ask "    [Y]es commit / [S]kip (leave staged) / [A]bort? [Y/s/a]: ")
-        case "$_ans" in
-          a|A) echo "Aborted by user." >&2; exit 77 ;;
-          s|S|n|N)
+        _sm_ask_key "y|s|a=abort|return=yes" "    Commit my-git's changes only?"
+        case "$_MG_ANS" in
+          a|b) echo "Aborted by user." >&2; exit 77 ;;
+          s)
             printf '  >> skipped — my-git''s changes remain staged for you to commit manually.\n'
             _do_commit=0 ;;
           *) : ;;
@@ -19251,6 +19289,7 @@ _rt_list() {
   test_run_tests_titles_runs_exactly_the_tests_it_names
   test_selftest_removes_fixtures_with_rm_not_trash
   test_shadow_hook_leaves_marker_alone_without_child_git
+  test_prompts_use_shared_term_with_w_and_b
   test_run_list_registers_every_defined_test"
   for _rl_fn in $_rl_all; do
     case "$_rl_fn" in
@@ -26904,9 +26943,9 @@ mygit, conf = sys.argv[1], sys.argv[2]
 pid, fd = pty.fork()
 if pid == 0:
     os.execv("/bin/sh", ["/bin/sh", mygit, "--config", conf, "flatten", "-i", "go"])
-sent = 0
 # lowercase 'z' must be REJECTED (modes are uppercase); 'Z' then applies zip; 'y' confirms
-seq = [b"z\n", b"Z\n", b"y\n"]
+seq = [b"z", b"Z", b"y"]
+sent = 0
 t0 = time.time()
 buf = b""
 while time.time() - t0 < 20:
@@ -26916,8 +26955,8 @@ while time.time() - t0 < 20:
         except OSError: break
         if not d: break
         buf += d
-        low = d.lower()
-        if sent < len(seq) and (b"choice:" in low or b"proceed" in low):
+        # Wait for each prompt key line ([w]rite [b]ack:) before sending the next key
+        if sent < len(seq) and buf.count(b"[b]ack:") > sent:
             os.write(fd, seq[sent]); sent += 1
 try: os.waitpid(pid, 0)
 except OSError: pass
@@ -26926,7 +26965,8 @@ PYDRV
   _rt_ok "drive -i menu via pty (choose zip)" sh -c "python3 '$_rt_drv' '$_rt_self' '$_rt_conf_path' > '$_rt_out' 2>&1" || { rm -f "$_rt_drv"; return 1; }
   rm -f "$_rt_drv"
   _rt_contains "menu offers uppercase 'Z' zip" "$_rt_out" "'Z' zip" || return 1
-  _rt_contains "lowercase mode rejected" "$_rt_out" "modes are UPPERCASE" || return 1
+  _rt_contains "menu offers shared w and b" "$_rt_out" "[w]rite [b]ack" || return 1
+  _rt_contains "lowercase mode rejected" "$_rt_out" "'z' is no key here" || return 1
   _rt_contains "summary lists the zip choice (not empty)" "$_rt_out" "zip embedded nested" || return 1
   _rt_exists "kid/.git archived to .git.zip" kid/.git.zip || return 1
   _rt_absent "kid live .git gone" kid/.git || return 1
@@ -29452,6 +29492,158 @@ test_selftest_removes_fixtures_with_rm_not_trash() {
   fi
   _rt_absent "real_item removed via trash" "$_st_case/real_item" || return 1
   _rt_contains "trash received real_item" "$_st_case/spy.log" "real_item" || return 1
+  return 0
+}
+
+test_prompts_use_shared_term_with_w_and_b() {
+  # Every interactive prompt in my-git goes through py/my-term's shared
+  # my-term.sh (term_key / term_line): no raw tty read remains, and at a
+  # real terminal question (_prompt_ysa via shadow -i go) w writes a note
+  # and asks again, while b writes words sending it back and stops.
+  command -v python3 >/dev/null 2>&1 || return 0
+
+  # 1) Static guard: no non-comment line reads from /dev/tty anywhere in my-git.
+  _rt_bad=$(awk '!/^[[:space:]]*#/ && /read[[:space:]].*<\/dev\/tty/ && !/read\[/ { print NR ":" $0 }' "$_rt_self")
+  [ -z "$_rt_bad" ] \
+    || { _rt_fail "raw read from /dev/tty still present in $_rt_self: $_rt_bad"; return 1; }
+
+  # 2) Drive _prompt_ysa (shadow -i go) over a pty: press w, save a note
+  #    with Ctrl-S, verify the same question is asked again, then press y.
+  _rt_repo top
+  _rt_conf_path="$PWD/conf.ini"; _rt_conf "$_rt_conf_path"
+  ( cd top && git init -q kid && cd kid && git config user.email t@t.com \
+      && git config user.name t && echo hello > f.txt && git add f.txt && git commit -qm i )
+  _rt_notes="$PWD/notes-w"
+  _rt_drv=$(mktemp "${TMPDIR:-/tmp}/${US}.termw.XXXXXX") || { _rt_fail "mktemp failed"; return 1; }
+  cat > "$_rt_drv" <<'PYDRV'
+import os, pty, sys, time, select
+mygit, conf, cwd, notes = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+pid, fd = pty.fork()
+if pid == 0:
+    os.chdir(cwd)
+    os.environ["MY_TERM_NOTES"] = notes
+    os.execv("/bin/sh", ["/bin/sh", mygit, "--config", conf, "shadow", "-i", "go"])
+buf = b""
+stage = 0
+t0 = time.time()
+while time.time() - t0 < 20:
+    r, _, _ = select.select([fd], [], [], 0.25)
+    if fd in r:
+        try: d = os.read(fd, 4096)
+        except OSError: break
+        if not d: break
+        buf += d
+        if stage == 0 and b"[b]ack:" in buf:
+            os.write(fd, b"w"); stage = 1
+        elif stage == 1 and b"your note" in buf:
+            time.sleep(0.1)
+            os.write(fd, b"a shadow note"); time.sleep(0.1); os.write(fd, b"\x13"); stage = 2
+        elif stage == 2 and buf.count(b"[b]ack:") >= 2:
+            os.write(fd, b"y"); stage = 3
+try: _, st = os.waitpid(pid, 0)
+except OSError: st = 0
+sys.stdout.write(buf.decode(errors="replace"))
+sys.exit(os.waitstatus_to_exitcode(st))
+PYDRV
+  _rt_ok "shadow -i go: w writes a note and asks again, then y shadows" \
+    sh -c "python3 '$_rt_drv' '$_rt_self' '$_rt_conf_path' '$PWD/top' '$_rt_notes' > '$_rt_out' 2>&1" \
+    || { rm -f "$_rt_drv"; return 1; }
+  rm -f "$_rt_drv"
+  _rt_contains "prompt offered w and b" "$_rt_out" "[w]rite [b]ack:" || return 1
+  _rt_exists "w wrote note.txt" "$_rt_notes/note.txt" || return 1
+  _rt_contains "note.txt holds the written words" "$_rt_notes/note.txt" "a shadow note" || return 1
+  _rt_exists "y then shadowed kid" top/kid/.git.shadow.status || return 1
+
+  # 3) Drive _prompt_ysa (shadow -i go) on a second nested repo: press b,
+  #    write words sending it back + Ctrl-S -> back.txt saved, repo untouched.
+  ( cd top && git init -q kid2 && cd kid2 && git config user.email t@t.com \
+      && git config user.name t && echo two > g.txt && git add g.txt && git commit -qm i )
+  _rt_notes_b="$PWD/notes-b"
+  _rt_drv=$(mktemp "${TMPDIR:-/tmp}/${US}.termb.XXXXXX") || { _rt_fail "mktemp failed"; return 1; }
+  cat > "$_rt_drv" <<'PYDRV'
+import os, pty, sys, time, select
+mygit, conf, cwd, notes = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+pid, fd = pty.fork()
+if pid == 0:
+    os.chdir(cwd)
+    os.environ["MY_TERM_NOTES"] = notes
+    os.execv("/bin/sh", ["/bin/sh", mygit, "--config", conf, "shadow", "-i", "go"])
+buf = b""
+stage = 0
+t0 = time.time()
+while time.time() - t0 < 20:
+    r, _, _ = select.select([fd], [], [], 0.25)
+    if fd in r:
+        try: d = os.read(fd, 4096)
+        except OSError: break
+        if not d: break
+        buf += d
+        if stage == 0 and b"[b]ack:" in buf:
+            os.write(fd, b"b"); stage = 1
+        elif stage == 1 and b"sending it back" in buf:
+            time.sleep(0.1)
+            os.write(fd, b"needs review"); time.sleep(0.1); os.write(fd, b"\x13"); stage = 2
+try: _, st = os.waitpid(pid, 0)
+except OSError: st = 0
+sys.stdout.write(buf.decode(errors="replace"))
+sys.exit(os.waitstatus_to_exitcode(st))
+PYDRV
+  sh -c "python3 '$_rt_drv' '$_rt_self' '$_rt_conf_path' '$PWD/top' '$_rt_notes_b' > '$_rt_out' 2>&1"
+  rm -f "$_rt_drv"
+  _rt_exists "b wrote back.txt" "$_rt_notes_b/back.txt" || return 1
+  _rt_contains "back.txt holds the words sending it back" "$_rt_notes_b/back.txt" "needs review" || return 1
+  _rt_absent "b stopped without shadowing kid2" top/kid2/.git.shadow.status || return 1
+
+  # 4) Drive _sm_ask_key (mc -i go) over a pty: press b -> back.txt saved,
+  #    commit aborted (dirty file stays uncommitted).
+  printf 'dirty\n' > top/dirty.txt
+  _rt_notes_mc="$PWD/notes-mc"
+  _rt_drv=$(mktemp "${TMPDIR:-/tmp}/${US}.termmc.XXXXXX") || { _rt_fail "mktemp failed"; return 1; }
+  cat > "$_rt_drv" <<'PYDRV'
+import os, pty, sys, time, select
+mygit, conf, cwd, notes = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+pid, fd = pty.fork()
+if pid == 0:
+    os.chdir(cwd)
+    os.environ["MY_TERM_NOTES"] = notes
+    os.execv("/bin/sh", ["/bin/sh", mygit, "--config", conf, "mc", "-i", "go"])
+buf = b""
+stage = 0
+t0 = time.time()
+while time.time() - t0 < 20:
+    r, _, _ = select.select([fd], [], [], 0.25)
+    if fd in r:
+        try: d = os.read(fd, 4096)
+        except OSError: break
+        if not d: break
+        buf += d
+        if stage == 0 and b"[b]ack:" in buf:
+            os.write(fd, b"b"); stage = 1
+        elif stage == 1 and b"sending it back" in buf:
+            time.sleep(0.1)
+            os.write(fd, b"hold commit"); time.sleep(0.1); os.write(fd, b"\x13"); stage = 2
+try: _, st = os.waitpid(pid, 0)
+except OSError: st = 0
+sys.stdout.write(buf.decode(errors="replace"))
+sys.exit(os.waitstatus_to_exitcode(st))
+PYDRV
+  sh -c "python3 '$_rt_drv' '$_rt_self' '$_rt_conf_path' '$PWD/top' '$_rt_notes_mc' > '$_rt_out' 2>&1"
+  rm -f "$_rt_drv"
+  _rt_exists "mc -i go: b wrote back.txt" "$_rt_notes_mc/back.txt" || return 1
+  _rt_contains "mc -i go: back.txt holds words" "$_rt_notes_mc/back.txt" "hold commit" || return 1
+  [ -n "$(git -C top status --porcelain -- dirty.txt)" ] \
+    || { _rt_fail "mc -i go: b committed dirty.txt instead of aborting"; return 1; }
+
+  # 5) No-terminal refusal (term_line in purge): refuses without reading stdin.
+  _rt_purge_rc=$(python3 -c '
+import subprocess, sys
+r = subprocess.run(["/bin/sh", sys.argv[1], "--config", sys.argv[2], "purge", "kid", "go"],
+                   cwd=sys.argv[3], input="I am sure\n", capture_output=True, text=True,
+                   start_new_session=True, timeout=20)
+print(r.returncode)
+' "$_rt_self" "$_rt_conf_path" "$PWD/top")
+  [ "$_rt_purge_rc" != "0" ] \
+    || { _rt_fail "purge go succeeded without a terminal (rc=$_rt_purge_rc)"; return 1; }
   return 0
 }
 

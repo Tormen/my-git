@@ -482,3 +482,9 @@ cmd_run_tests	test_selftest_removes_fixtures_with_rm_not_trash	sandboxes trash o
 _rm_user	test_selftest_removes_fixtures_with_rm_not_trash	keeps trash for real repos and refuses on failure
 cmd_shadow	test_shadow_hook_leaves_marker_alone_without_child_git	runs my-git sh
 _shadow_hook_block	test_shadow_hook_leaves_marker_alone_without_child_git	leaves marker untouched in a container clone without child .git so parallel commits merge cleanly
+_load_my_term	test_prompts_use_shared_term_with_w_and_b	loads my-term.sh and drives _prompt_ysa over a pty
+_mg_term_key	test_prompts_use_shared_term_with_w_and_b	drives term_key with w and b over a pty
+_mg_term_line	test_prompts_use_shared_term_with_w_and_b	checks no-terminal refusal through term_line
+_prompt_ysa	test_prompts_use_shared_term_with_w_and_b	drives shadow -i go with w (re-ask) and b (send back)
+_sm_ask_key	test_prompts_use_shared_term_with_w_and_b	checks shared prompt helper and zero raw /dev/tty reads
+_sm_ask_line	test_prompts_use_shared_term_with_w_and_b	checks shared line helper and zero raw /dev/tty reads
