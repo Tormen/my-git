@@ -282,8 +282,10 @@ _load_my_term() {
   _lmt_dir=$(_self_dir)
   _lmt_sh=""
   for _lmt_cand in \
+    "$_lmt_dir/${US}_my-term.sh" \
     "$_lmt_dir/my-term.sh" \
     "$_lmt_dir/../lib/$US/my-term.sh" \
+    "$_lmt_dir/../lib/${US}_my-term.sh" \
     "$_lmt_dir/../lib/my-term.sh" \
     "/LINKS/lib/my-term.sh"
   do
@@ -29634,7 +29636,50 @@ PYDRV
   [ -n "$(git -C top status --porcelain -- dirty.txt)" ] \
     || { _rt_fail "mc -i go: b committed dirty.txt instead of aborting"; return 1; }
 
-  # 5) No-terminal refusal (term_line in purge): refuses without reading stdin.
+  # 5) Deployed layout (bin/my-git + lib/my-git_my-term.sh + lib/my-git/my_term.py):
+  #    loads my-term.sh and finds lib/my-git/my_term.py via MY_TERM_PY.
+  _rt_dep="$PWD/deployed"
+  mkdir -p "$_rt_dep/bin" "$_rt_dep/lib/my-git"
+  cp "$_rt_self" "$_rt_dep/bin/my-git"
+  chmod +x "$_rt_dep/bin/my-git"
+  _rt_sdir=$(cd "$(dirname "$_rt_self")" && pwd -P)
+  cp "$_rt_sdir/my-git_my-term.sh" "$_rt_dep/lib/my-git_my-term.sh"
+  cp "$_rt_sdir/my_term.py" "$_rt_dep/lib/my-git/my_term.py"
+  _rt_dep_notes="$PWD/notes-dep"
+  _rt_drv=$(mktemp "${TMPDIR:-/tmp}/${US}.termdep.XXXXXX") || { _rt_fail "mktemp failed"; return 1; }
+  cat > "$_rt_drv" <<'PYDRV'
+import os, pty, sys, time, select
+mygit, conf, cwd, notes = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+pid, fd = pty.fork()
+if pid == 0:
+    os.chdir(cwd)
+    os.environ.pop("MY_TERM_PY", None)
+    os.environ["MY_TERM_NOTES"] = notes
+    os.execv("/bin/sh", ["/bin/sh", mygit, "--config", conf, "shadow", "-i", "go"])
+buf = b""
+stage = 0
+t0 = time.time()
+while time.time() - t0 < 20:
+    r, _, _ = select.select([fd], [], [], 0.25)
+    if fd in r:
+        try: d = os.read(fd, 4096)
+        except OSError: break
+        if not d: break
+        buf += d
+        if stage == 0 and b"[b]ack:" in buf:
+            os.write(fd, b"s"); stage = 1
+try: _, st = os.waitpid(pid, 0)
+except OSError: st = 0
+sys.stdout.write(buf.decode(errors="replace"))
+sys.exit(os.waitstatus_to_exitcode(st))
+PYDRV
+  _rt_ok "deployed layout loads lib/my-git_my-term.sh + lib/my-git/my_term.py" \
+    sh -c "python3 '$_rt_drv' '$_rt_dep/bin/my-git' '$_rt_conf_path' '$PWD/top' '$_rt_dep_notes' > '$_rt_out' 2>&1" \
+    || { rm -f "$_rt_drv"; return 1; }
+  rm -f "$_rt_drv"
+  _rt_contains "deployed layout rendered my_term.py key line" "$_rt_out" "[w]rite [b]ack:" || return 1
+
+  # 6) No-terminal refusal (term_line in purge): refuses without reading stdin.
   _rt_purge_rc=$(python3 -c '
 import subprocess, sys
 r = subprocess.run(["/bin/sh", sys.argv[1], "--config", sys.argv[2], "purge", "kid", "go"],
