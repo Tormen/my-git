@@ -298,18 +298,6 @@ _load_my_term() {
     log_error "my-term.sh not found beside $_lmt_dir or in ../lib/$US -- clone https://github.com/Tormen/my-term beside this folder, or put my-term.sh in one of those paths"
     return 2
   fi
-  if [ "${MY_TERM_PY+x}" != x ]; then
-    for _lmt_cand in \
-      "$_lmt_dir/my_term.py" \
-      "$_lmt_dir/../lib/$US/my_term.py" \
-      "$_lmt_dir/../lib/my_term.py"
-    do
-      if [ -r "$_lmt_cand" ]; then
-        MY_TERM_PY=$_lmt_cand
-        break
-      fi
-    done
-  fi
   # shellcheck disable=SC1090
   . "$_lmt_sh" || return $?
   _MG_TERM_LOADED=1
@@ -29637,7 +29625,9 @@ PYDRV
     || { _rt_fail "mc -i go: b committed dirty.txt instead of aborting"; return 1; }
 
   # 5) Deployed layout (bin/my-git + lib/my-git_my-term.sh + lib/my-git/my_term.py):
-  #    loads my-term.sh and finds lib/my-git/my_term.py via MY_TERM_PY.
+  #    my-term.sh finds lib/my-git/my_term.py by itself. The driver sends "s"
+  #    with no Return: only my_term.py takes a single key, the plain-read
+  #    fallback waits on and is hung up.
   _rt_dep="$PWD/deployed"
   mkdir -p "$_rt_dep/bin" "$_rt_dep/lib/my-git"
   cp "$_rt_self" "$_rt_dep/bin/my-git"
@@ -29668,6 +29658,7 @@ while time.time() - t0 < 20:
         buf += d
         if stage == 0 and b"[b]ack:" in buf:
             os.write(fd, b"s"); stage = 1
+os.close(fd)
 try: _, st = os.waitpid(pid, 0)
 except OSError: st = 0
 sys.stdout.write(buf.decode(errors="replace"))
