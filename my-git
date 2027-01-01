@@ -330,7 +330,7 @@ _mg_term_line() {
 # _prompt_ysa <question> — the ONE per-item interactive gate used everywhere
 # a repo-by-repo confirmation is needed (flatten's forced modes, unflatten,
 # --zip, shadow, unshadow, ignore, unsm). Goes through my-term.sh's term_key,
-# which also offers [w]rite (saves a note and asks again) and [b]ack (saves
+# which also offers [w]rite (saves a note and asks again) and send [b]ack (saves
 # words sending it back and aborts). Returns:
 #   0 = yes  (Enter / y)      — do this one
 #   1 = skip (s)              — leave this one, ask about the next
@@ -19343,6 +19343,11 @@ _rt_isdir()       { [ -d "$2" ]  || { _rt_fail "$1: '$2' should be a directory";
 # produced a false test failure during review.
 _rt_contains()    { grep -qF -e "$3" "$2" 2>/dev/null || { _rt_fail "$1: '$2' should contain '$3'"; return 1; }; return 0; }
 _rt_not_contains(){ if grep -qF -e "$3" "$2" 2>/dev/null; then _rt_fail "$1: '$2' should NOT contain '$3'"; return 1; fi; return 0; }
+# Check the shared write and send-back keys with either my-term label.
+_rt_prompt_offers_write_and_send_back() {
+  grep -Eq '\[w\]rite (send )?\[b\]ack:' "$1" \
+    || { _rt_fail "prompt should offer write and send back together: $(cat "$1")"; return 1; }
+}
 _rt_clean() {
   _rt_s=$(git status --porcelain 2>/dev/null)
   [ -z "$_rt_s" ] || { _rt_fail "$1: expected clean git status, got: $(printf '%s' "$_rt_s" | tr '\n' '|')"; return 1; }
@@ -26945,7 +26950,7 @@ while time.time() - t0 < 20:
         except OSError: break
         if not d: break
         buf += d
-        # Wait for each prompt key line ([w]rite [b]ack:) before sending the next key
+        # Both send-back labels end with the same key and colon.
         if sent < len(seq) and buf.count(b"[b]ack:") > sent:
             os.write(fd, seq[sent]); sent += 1
 try: os.waitpid(pid, 0)
@@ -26955,7 +26960,7 @@ PYDRV
   _rt_ok "drive -i menu via pty (choose zip)" sh -c "python3 '$_rt_drv' '$_rt_self' '$_rt_conf_path' > '$_rt_out' 2>&1" || { rm -f "$_rt_drv"; return 1; }
   rm -f "$_rt_drv"
   _rt_contains "menu offers uppercase 'Z' zip" "$_rt_out" "'Z' zip" || return 1
-  _rt_contains "menu offers shared w and b" "$_rt_out" "[w]rite [b]ack" || return 1
+  _rt_prompt_offers_write_and_send_back "$_rt_out" || return 1
   _rt_contains "lowercase mode rejected" "$_rt_out" "'z' is no key here" || return 1
   _rt_contains "summary lists the zip choice (not empty)" "$_rt_out" "zip embedded nested" || return 1
   _rt_exists "kid/.git archived to .git.zip" kid/.git.zip || return 1
@@ -29539,7 +29544,7 @@ PYDRV
     sh -c "python3 '$_rt_drv' '$_rt_self' '$_rt_conf_path' '$PWD/top' '$_rt_notes' > '$_rt_out' 2>&1" \
     || { rm -f "$_rt_drv"; return 1; }
   rm -f "$_rt_drv"
-  _rt_contains "prompt offered w and b" "$_rt_out" "[w]rite [b]ack:" || return 1
+  _rt_prompt_offers_write_and_send_back "$_rt_out" || return 1
   _rt_exists "w wrote note.txt" "$_rt_notes/note.txt" || return 1
   _rt_contains "note.txt holds the written words" "$_rt_notes/note.txt" "a shadow note" || return 1
   _rt_exists "y then shadowed kid" top/kid/.git.shadow.status || return 1
@@ -29668,7 +29673,7 @@ PYDRV
     sh -c "python3 '$_rt_drv' '$_rt_dep/bin/my-git' '$_rt_conf_path' '$PWD/top' '$_rt_dep_notes' > '$_rt_out' 2>&1" \
     || { rm -f "$_rt_drv"; return 1; }
   rm -f "$_rt_drv"
-  _rt_contains "deployed layout rendered my_term.py key line" "$_rt_out" "[w]rite [b]ack:" || return 1
+  _rt_prompt_offers_write_and_send_back "$_rt_out" || return 1
 
   # 6) No-terminal refusal (term_line in purge): refuses without reading stdin.
   _rt_purge_rc=$(python3 -c '

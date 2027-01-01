@@ -488,3 +488,5 @@ _mg_term_line	test_prompts_use_shared_term_with_w_and_b	checks no-terminal refus
 _prompt_ysa	test_prompts_use_shared_term_with_w_and_b	drives shadow -i go with w (re-ask) and b (send back)
 _sm_ask_key	test_prompts_use_shared_term_with_w_and_b	checks shared prompt helper and zero raw /dev/tty reads
 _sm_ask_line	test_prompts_use_shared_term_with_w_and_b	checks shared line helper and zero raw /dev/tty reads
+_rt_prompt_offers_write_and_send_back	test_flatten_i_zip_choice_archives_via_menu	checks the write and send-back keys in the flatten menu
+_rt_prompt_offers_write_and_send_back	test_prompts_use_shared_term_with_w_and_b	checks the shared key line in source and deployed layouts

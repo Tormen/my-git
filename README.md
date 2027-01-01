@@ -231,7 +231,7 @@ Interactive prompts (`-i`, `--rm-git`, `purge`) use
 [my-term](https://github.com/Tormen/my-term)'s shared `my-term.sh` (and
 `my_term.py` when `python3` is available, with a plain POSIX read fallback
 when it is not): every key question offers `[w]rite` (save a note and ask
-again) and `[b]ack` (save words sending it back and abort). Non-interactive
+again) and `send [b]ack` (save words sending it back and abort). Non-interactive
 commands do not load `my-term.sh`.
 
 ## Version and builds
